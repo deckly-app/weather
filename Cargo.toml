@@ -2,13 +2,14 @@
 name = "weather"
 version = "0.0.1"
 edition = "2024"
-description = "Current Weather with synthetic offline readings. Not live weather."
+description = "Seven weather actions with synthetic offline readings. Not live weather."
 authors = ["Deckly"]
 license = "MIT"
 publish = false
 
 [dependencies]
 deckly-sdk = "0.0.2"
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

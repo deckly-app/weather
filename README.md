@@ -1,24 +1,54 @@
 # Weather · offline demo
 
-**Current Weather** is the only action in this local Deckly plugin. Every reading is synthetic and fixed. `DEMO` stays on each key. There is no live provider, network access, location detection or refresh on press. This is not a weather report or a public release.
+Seven weather actions for [Deckly](https://github.com/deckly-app/Deckly). Every reading is synthetic and fixed at one made-up moment, Wednesday 14 January 2026, 23:30 UTC. `DEMO` stays on each key. There is no live provider, network access, location detection or refresh interval yet. This is not a weather report or a public release.
 
-## Configure a key
+## Actions
 
-In **Plugins → Weather → Settings**, choose the default location, temperature (°C or °F) and wind speed (km/h or mph). A new key uses London, England, Celsius and km/h unless you change those defaults.
+Find them under **Utilities** and drag one onto a key.
+
+| Action | Shows | Detailed adds |
+| --- | --- | --- |
+| Current Weather | Condition and temperature for the hour running now | Wind speed |
+| Forecast | ↑ highest and ↓ lowest temperature of one local day, today to six days ahead | Highest hourly chance of rain or snow |
+| Temperature | Temperature for the hour running now | Today's ↑ highest and ↓ lowest |
+| Rain Probability | Highest hourly chance of rain or snow in the rest of today, or only in this hour (`1 HR`) | When that hour starts, or when this one ends |
+| Wind | Speed for the hour running now | Where the wind blows from |
+| Humidity | Relative humidity for the hour running now | Today's ↑ highest and ↓ lowest |
+| Sunrise & Sunset | ↑ sunrise and ↓ sunset today | Time between them |
+
+Days, dates and clock times are the city's own, whatever time zone the computer uses. For another day, Rain and Wind show the highest hour and Humidity the average. For today, rain counts only the hours left until midnight in the city.
+
+`--` means there is no reading; it is never shown as zero. A day the readings do not reach the end of shows `--` rather than half a day. `POLAR NIGHT` means the sun does not rise. `NO LOC` means check the city or coordinates.
+
+## Settings
+
+**Plugins → Weather → Settings** holds the defaults: location, temperature (°C or °F), wind speed (km/h or mph) and clock (24 or 12 hours). A new key uses London, England, Celsius, km/h and 24 hours unless you change them. A key can override each setting it uses, or choose **Weather default** to follow the defaults again.
 
 - **City:** Type part of a city, region or country in **Find a city**. Click the refresh arrow beside **Fixture city** (or **Retry** after no matches), then pick a result. Filtering alone does not change the selection. Try `London` and then `ont can`.
-- **Coordinates:** Enter signed decimal latitude and longitude separated by a comma, e.g. `-33.9, 151.2`. The nearest of the three fixtures is used, even thousands of kilometres away. The code identifies that fixture, not the entered point. `NO LOC` means check the city or coordinates (±90°, ±180°). Deckly stores these inputs as ordinary settings, not secrets.
+- **Coordinates:** Enter signed decimal latitude and longitude separated by a comma, e.g. `-33.9, 151.2`. The nearest of the four fixtures is used, even thousands of kilometres away. The code identifies that fixture, not the entered point. Deckly stores these inputs as ordinary settings, not secrets.
+- **Layout:** **Minimal** is text only. **Standard** (default) adds an icon. **Detailed** adds the value in the table above.
+- **Background:** **Transparent** (default, also for errors) leaves the wallpaper visible. **Follow the weather** changes with the condition shown. **Custom colour** switches to dark lettering on a light colour.
+- **When pressed:** Current Weather previews tomorrow's forecast; the others refresh. Where it makes sense, a key can instead step through the available days, switch °C and °F, or do nothing. Another view returns to normal ten seconds after the last press. A second press also closes the preview and the other unit. Refresh redraws the same fixture and shows Deckly's success mark; nothing is downloaded.
 
-Assign **Utilities → Current Weather** to a key. Independently override its location, temperature or wind speed, or choose **Weather default** to follow global changes again. **Minimal** shows the fixture code and temperature. **Standard** (default) adds a condition icon. **Detailed** also shows wind speed. Values round to the nearest whole unit.
+## Fixtures
 
-| Code | Synthetic example | Temperature | Wind |
-| --- | --- | ---: | ---: |
-| LON | London, England, United Kingdom · rain | 12 °C | 18 km/h |
-| ONT | London, Ontario, Canada · snow | −5 °C | 24 km/h |
-| SYD | Sydney, New South Wales, Australia · sun | 30 °C | 11 km/h |
+| Code | Synthetic example | Local time | Now |
+| --- | --- | --- | --- |
+| LON | London, England, United Kingdom · rain | Wed 23:30 | 12 °C, 18 km/h |
+| ONT | London, Ontario, Canada · snow | Wed 18:30 | −5 °C, 24 km/h |
+| SYD | Sydney, New South Wales, Australia · sun | Thu 10:30 | 30 °C, 11 km/h |
+| LYR | Longyearbyen, Svalbard, Norway · snow | Thu 00:30 | −11 °C, no wind or humidity |
+
+LYR has gaps, five days instead of seven and polar night.
 
 ## Offline review
 
-`cargo test` drives the public Deckly SDK 0.0.2 harness without the app or a device. To save a PNG, set `WEATHER_PREVIEW` to an output path and run `cargo test compare_device_size_layouts`. The test rasterizes the actual SVG image messages with resvg at 72 × 72 pixels each. Columns are Minimal, Standard and Detailed; rows follow the table above. This does not verify physical key readability.
+`cargo test` drives the public Deckly SDK 0.0.2 harness without the app or a device. One test waits for the real ten-second return, so the run takes about 16 seconds.
 
-MIT · Weather 0.0.1 · `com.deckly.weather.current`
+```sh
+WEATHER_PREVIEW=target/preview.png cargo test compare_device_size_layouts
+```
+
+This saves a contact sheet of the SVG images the plugin really sent, rasterized with resvg at 72 × 72 pixels each. The first three panels put all seven actions (rows, in the order above) in Minimal, Standard and Detailed (columns) over illustrative wallpapers. The last panel shows backgrounds, missing readings, wrong locations, other days and 12-hour clocks. It does not verify readability on a physical key.
+
+MIT · Weather 0.0.1 · `com.deckly.weather`
