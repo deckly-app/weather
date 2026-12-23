@@ -1,0 +1,21 @@
+[package]
+name = "weather"
+version = "0.0.1"
+edition = "2024"
+description = "Current Weather with synthetic offline readings. Not live weather."
+authors = ["Deckly"]
+license = "MIT"
+publish = false
+
+[dependencies]
+deckly-sdk = "0.0.2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+resvg = { version = "0.49", default-features = false }
+
+[lints.clippy]
+# Standard output belongs to Deckly: a println! breaks the plugin. Log with
+# eprintln!, which Deckly keeps in the plugin's log.
+print_stdout = "deny"
