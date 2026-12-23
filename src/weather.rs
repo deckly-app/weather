@@ -1,6 +1,6 @@
 //! Places, their hourly readings and what they say about a local day.
 
-use jiff::{Timestamp, ToSpan, Zoned, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, Zoned, civil::Date, tz::TimeZone};
 use std::collections::HashMap;
 
 pub struct Place {
@@ -84,8 +84,10 @@ pub struct Day {
     pub date: Date,
     pub high: Option<f64>,
     pub low: Option<f64>,
+    /// The highest chance across the whole local day.
+    pub rain: Option<u8>,
     /// The highest chance of the hours not over yet, and when it is.
-    pub rain: Option<(u8, Timestamp)>,
+    pub remaining_rain: Option<(u8, Timestamp)>,
     /// The highest hourly speed, and where that wind blows from.
     pub wind: Option<(f64, Option<f64>)>,
     /// Average, highest and lowest.
@@ -97,6 +99,16 @@ pub struct Day {
 
 /// The most local days on offer, today included.
 pub const DAYS: usize = 7;
+
+/// The half-open time window of a local date, which need not be 24 hours.
+pub(crate) fn day_bounds(
+    date: Date,
+    zone: &TimeZone,
+) -> Result<(Timestamp, Timestamp), jiff::Error> {
+    let start = date.to_zoned(zone.clone())?.timestamp();
+    let end = date.tomorrow()?.to_zoned(zone.clone())?.timestamp();
+    Ok((start, end))
+}
 
 impl Forecast {
     pub fn local(&self, time: Timestamp) -> Zoned {
@@ -116,22 +128,26 @@ impl Forecast {
         today.saturating_add((ahead as i64).days())
     }
 
-    /// Whether the readings reach the end of this local day. Half a day
-    /// would pass its morning off as the whole day's high.
-    fn covers(&self, date: Date) -> bool {
-        let end = date
-            .tomorrow()
-            .and_then(|next| next.to_zoned(self.zone.clone()));
-        match (end, self.hours.last()) {
-            (Ok(end), Some(last)) => last.at + 1.hour() >= end.timestamp(),
-            _ => false,
-        }
+    /// The local day's consecutive hourly slots. Fields may be absent, but
+    /// a missing slot would make a partial day look like a full one.
+    fn day_hours(&self, date: Date) -> Option<&[Hour]> {
+        let (start, end) = day_bounds(date, &self.zone).ok()?;
+        let first = self.hours.partition_point(|hour| hour.at < start);
+        let past_last = self.hours.partition_point(|hour| hour.at < end);
+        let hours = self.hours.get(first..past_last)?;
+        let hour = SignedDuration::from_hours(1);
+        let complete = hours.first()?.at == start
+            && end.duration_since(hours.last()?.at) <= hour
+            && hours
+                .windows(2)
+                .all(|pair| pair[1].at.duration_since(pair[0].at) == hour);
+        complete.then_some(hours)
     }
 
     /// How many local days are complete, from today on; at most [`DAYS`].
     pub fn days(&self, now: Timestamp) -> usize {
         (0..DAYS)
-            .take_while(|ahead| self.covers(self.date(now, *ahead)))
+            .take_while(|ahead| self.day_hours(self.date(now, *ahead)).is_some())
             .count()
     }
 
@@ -143,30 +159,34 @@ impl Forecast {
             sun: self.sun.iter().find(|(d, _)| *d == date).map(|(_, s)| *s),
             ..Default::default()
         };
-        if !self.covers(date) {
+        let Some(hours) = self.day_hours(date) else {
             return day;
-        }
-        let hours = || {
-            self.hours
-                .iter()
-                .filter(|hour| self.local(hour.at).date() == date)
         };
-        day.high = hours().filter_map(|h| h.celsius).max_by(f64::total_cmp);
-        day.low = hours().filter_map(|h| h.celsius).min_by(f64::total_cmp);
-        day.rain = hours()
+        day.high = hours
+            .iter()
+            .filter_map(|h| h.celsius)
+            .max_by(f64::total_cmp);
+        day.low = hours
+            .iter()
+            .filter_map(|h| h.celsius)
+            .min_by(f64::total_cmp);
+        day.rain = hours.iter().filter_map(|h| h.rain).max();
+        day.remaining_rain = hours
+            .iter()
             .filter(|h| now < h.at + 1.hour())
             .filter_map(|h| Some((h.rain?, h.at)))
             // The earliest of equal chances.
             .min_by_key(|(chance, at)| (u8::MAX - chance, *at));
-        day.wind = hours()
+        day.wind = hours
+            .iter()
             .filter_map(|h| Some((h.wind_kmh?, h.wind_from)))
             .max_by(|a, b| a.0.total_cmp(&b.0));
-        let humid: Vec<u8> = hours().filter_map(|h| h.humidity).collect();
+        let humid: Vec<u8> = hours.iter().filter_map(|h| h.humidity).collect();
         if let (Some(high), Some(low)) = (humid.iter().max(), humid.iter().min()) {
             let sum: f64 = humid.iter().map(|h| f64::from(*h)).sum();
             day.humidity = Some((sum / humid.len() as f64, *high, *low));
         }
-        let count = |c: &Condition| hours().filter(|h| h.condition == Some(*c)).count();
+        let count = |c: &Condition| hours.iter().filter(|h| h.condition == Some(*c)).count();
         day.condition = [
             Condition::Sun,
             Condition::Cloud,
@@ -185,6 +205,14 @@ pub struct Demo {
     pub now: Timestamp,
     /// By [`Place::id`].
     pub places: HashMap<&'static str, Forecast>,
+}
+
+impl Demo {
+    pub fn days(&self, place: &Place) -> usize {
+        self.places
+            .get(place.id)
+            .map_or(0, |forecast| forecast.days(self.now))
+    }
 }
 
 impl Default for Demo {

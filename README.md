@@ -9,16 +9,16 @@ Find them under **Utilities** and drag one onto a key.
 | Action | Shows | Detailed adds |
 | --- | --- | --- |
 | Current Weather | Condition and temperature for the hour running now | Wind speed |
-| Forecast | ↑ highest and ↓ lowest temperature of one local day, today to six days ahead | Highest hourly chance of rain or snow |
+| Forecast | ↑ highest and ↓ lowest temperature of one local day, today to six days ahead when available | Highest hourly chance of rain or snow across the whole local day |
 | Temperature | Temperature for the hour running now | Today's ↑ highest and ↓ lowest |
 | Rain Probability | Highest hourly chance of rain or snow in the rest of today, or only in this hour (`1 HR`) | When that hour starts, or when this one ends |
 | Wind | Speed for the hour running now | Where the wind blows from |
 | Humidity | Relative humidity for the hour running now | Today's ↑ highest and ↓ lowest |
 | Sunrise & Sunset | ↑ sunrise and ↓ sunset today | Time between them |
 
-Days, dates and clock times are the city's own, whatever time zone the computer uses. For another day, Rain and Wind show the highest hour and Humidity the average. For today, rain counts only the hours left until midnight in the city.
+Days, dates and clock times are the city's own, whatever time zone the computer uses. For another day, Rain and Wind show the highest hour and Humidity the average. On the Rain Probability key, **Rest of today** counts only the hours left until midnight in the city.
 
-`--` means there is no reading; it is never shown as zero. A day the readings do not reach the end of shows `--` rather than half a day. `POLAR NIGHT` means the sun does not rise. `NO LOC` means check the city or coordinates.
+`--` means there is no reading; it is never shown as zero. If a day is missing hourly records, daily weather summaries show `--` rather than use a partial day. `POLAR NIGHT` means the sun does not rise. `NO LOC` means check the city or coordinates.
 
 ## Settings
 
@@ -26,6 +26,7 @@ Days, dates and clock times are the city's own, whatever time zone the computer 
 
 - **City:** Type part of a city, region or country in **Find a city**. Click the refresh arrow beside **Fixture city** (or **Retry** after no matches), then pick a result. Filtering alone does not change the selection. Try `London` and then `ont can`.
 - **Coordinates:** Enter signed decimal latitude and longitude separated by a comma, e.g. `-33.9, 151.2`. The nearest of the four fixtures is used, even thousands of kilometres away. The code identifies that fixture, not the entered point. Deckly stores these inputs as ordinary settings, not secrets.
+- **Local day:** Forecast offers only the days available for the selected location. Refresh the list after changing location. If a saved day is unavailable, the key shows Today without changing the saved setting.
 - **Layout:** **Minimal** is text only. **Standard** (default) adds an icon. **Detailed** adds the value in the table above.
 - **Background:** **Transparent** (default, also for errors) leaves the wallpaper visible. **Follow the weather** changes with the condition shown. **Custom colour** switches to dark lettering on a light colour.
 - **When pressed:** Current Weather previews tomorrow's forecast; the others refresh. Where it makes sense, a key can instead step through the available days, switch °C and °F, or do nothing. Another view returns to normal ten seconds after the last press. A second press also closes the preview and the other unit. Refresh redraws the same fixture and shows Deckly's success mark; nothing is downloaded.
@@ -43,7 +44,7 @@ LYR has gaps, five days instead of seven and polar night.
 
 ## Offline review
 
-`cargo test` drives the public Deckly SDK 0.0.2 harness without the app or a device. One test waits for the real ten-second return, so the run takes about 16 seconds.
+`cargo test` drives the public Deckly SDK 0.0.2 harness without the app or a device. The preview regression tests use real ten-second timers, so the run takes about 21 seconds.
 
 ```sh
 WEATHER_PREVIEW=target/preview.png cargo test compare_device_size_layouts

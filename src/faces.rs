@@ -158,7 +158,7 @@ pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condi
         Kind::Current | Kind::Forecast | Kind::Temperature => {
             face.value = format!("↑{}", units.temperature(day.high));
             face.second = format!("↓{}", units.temperature(day.low));
-            face.detail = format!("RAIN {}", percent(day.rain.map(|(chance, _)| chance)));
+            face.detail = format!("RAIN {}", percent(day.rain));
         }
         Kind::Rain => {
             face.kind = "RAIN";
@@ -172,8 +172,8 @@ pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condi
                 }
             } else {
                 face.period = date;
-                face.value = percent(day.rain.map(|(chance, _)| chance));
-                if let (Some(forecast), Some((_, at))) = (forecast, day.rain) {
+                face.value = percent(day.remaining_rain.map(|(chance, _)| chance));
+                if let (Some(forecast), Some((_, at))) = (forecast, day.remaining_rain) {
                     face.detail = format!("AT {}", units.hour(forecast, at));
                 }
             }

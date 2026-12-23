@@ -1,5 +1,6 @@
 use deckly_sdk::prelude::*;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 mod display;
 mod faces;
@@ -54,7 +55,7 @@ const SPECS: [Spec; 7] = [
         name: "Forecast",
         tooltip: "Synthetic local-day forecast • offline demo",
         icon: "assets/forecast.svg",
-        about: "↑ highest and ↓ lowest temperature of the city's local day. Detailed adds the highest hourly chance of rain or snow.",
+        about: "↑ highest and ↓ lowest temperature of the city's local day. Detailed adds the highest hourly chance of rain or snow across the whole local day.",
     },
     Spec {
         kind: Kind::Temperature,
@@ -162,12 +163,10 @@ fn default_form(form: &mut Form) {
 fn key_form(form: &mut Form, spec: &Spec) {
     form.note(spec.about);
     if spec.kind == Kind::Forecast {
-        let mut day = form.choice("day", "Local day").option("0", "Today");
-        day = day.option("1", "Tomorrow");
-        for ahead in 2..weather::DAYS {
-            day = day.option(&ahead.to_string(), &format!("In {ahead} days"));
-        }
-        day.default("0");
+        form.choice("day", "Local day")
+            .dynamic()
+            .default("0")
+            .help("Refresh the list after changing location. An unavailable day shows Today.");
     }
     if spec.kind == Kind::Rain {
         form.choice("period", "Period")
@@ -248,6 +247,29 @@ fn choices(field: &str, s: &Settings) -> Result<Vec<Choice>, String> {
     } else {
         Ok(matches)
     }
+}
+
+fn day_choices(local: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
+    let place = effective(local, &globals.get())
+        .place
+        .ok_or("Check the fixture city or coordinates.")?;
+    // SDK choice handlers get settings, not Shared. Use the same fixed
+    // offline fixtures that initialize the running keys.
+    static FIXTURES: OnceLock<Demo> = OnceLock::new();
+    let days = FIXTURES.get_or_init(Demo::default).days(place);
+    if days == 0 {
+        return Err("No forecast days for this city.".into());
+    }
+    Ok((0..days)
+        .map(|ahead| {
+            let label = match ahead {
+                0 => "Today".into(),
+                1 => "Tomorrow".into(),
+                _ => format!("In {ahead} days"),
+            };
+            Choice::new(ahead.to_string(), label)
+        })
+        .collect())
 }
 
 fn resolve(s: &Settings) -> Option<&'static Place> {
@@ -333,17 +355,34 @@ enum View {
     OtherUnit,
 }
 
+impl View {
+    fn for_days(self, days: usize) -> Self {
+        match self {
+            Self::Preview if days < 2 => Self::Normal,
+            Self::Day(ahead) if ahead >= days => Self::Normal,
+            _ => self,
+        }
+    }
+}
+
 /// One key of the action `SPECS[K]`.
 #[derive(Default)]
 struct Weather<const K: usize> {
     view: View,
+    return_at: Option<Instant>,
 }
 
 /// The day a key shows when left alone.
-fn base_day(kind: Kind, settings: &Settings) -> usize {
-    match kind {
-        Kind::Forecast => settings.day.parse().unwrap_or(0).min(weather::DAYS - 1),
-        _ => 0,
+fn base_day(kind: Kind, settings: &Settings, days: usize) -> usize {
+    if kind == Kind::Forecast {
+        settings
+            .day
+            .parse()
+            .ok()
+            .filter(|&day| day < days)
+            .unwrap_or(0)
+    } else {
+        0
     }
 }
 
@@ -352,22 +391,23 @@ impl<const K: usize> Weather<K> {
         let local = key.settings();
         let Effective { place, units } = effective(&local, &key.globals().get());
         let (face, condition) = match place {
-            Some(place) => {
+            Some(place) => key.shared::<Demo>().read(|demo| {
+                let kind = SPECS[K].kind;
+                let days = demo.days(place);
                 let mut request = Request {
-                    kind: SPECS[K].kind,
-                    ahead: base_day(SPECS[K].kind, &local),
+                    kind,
+                    ahead: base_day(kind, &local, days),
                     this_hour: local.period == "hour",
                     units,
                 };
-                match self.view {
+                match self.view.for_days(days) {
                     View::Normal => {}
                     View::Preview => (request.kind, request.ahead) = (Kind::Forecast, 1),
                     View::Day(ahead) => request.ahead = ahead,
                     View::OtherUnit => request.units.fahrenheit = !units.fahrenheit,
                 }
-                key.shared::<Demo>()
-                    .read(|demo| faces::face(place, demo, request))
-            }
+                faces::face(place, demo, request)
+            }),
             None => (no_location(), None),
         };
         let background = background(&local, condition);
@@ -386,16 +426,17 @@ impl<const K: usize> Weather<K> {
 
     fn show(&mut self, view: View, key: &Key<Self>) {
         self.view = view;
-        if view == View::Normal {
-            key.stop_timer();
-        } else {
+        self.return_at = (view != View::Normal).then(|| Instant::now() + RETURN);
+        if self.return_at.is_some() {
             key.every(RETURN);
+        } else {
+            key.stop_timer();
         }
     }
 
     /// The view after this one when stepping through `days` local days.
     fn step(&self, base: usize, days: usize) -> View {
-        let shown = match self.view {
+        let shown = match self.view.for_days(days) {
             View::Day(ahead) => ahead,
             _ => base,
         };
@@ -442,18 +483,15 @@ impl<const K: usize> Action for Weather<K> {
         let Some(place) = self.place(key) else {
             return;
         };
-        let days = key.shared::<Demo>().read(|demo| {
-            let forecast = demo.places.get(place.id);
-            forecast.map_or(0, |forecast| forecast.days(demo.now))
-        });
+        let days = key.shared::<Demo>().read(|demo| demo.days(place));
         if days == 0 {
             eprintln!("Weather: no readings for {}", place.name);
             key.show_alert();
             return;
         }
         let view = match press {
-            "cycle" => self.step(base_day(kind, &settings), days),
-            "preview" if self.view == View::Normal => View::Preview,
+            "cycle" => self.step(base_day(kind, &settings, days), days),
+            "preview" if self.view == View::Normal && days > 1 => View::Preview,
             "unit" if self.view == View::Normal => View::OtherUnit,
             _ => View::Normal,
         };
@@ -465,7 +503,11 @@ impl<const K: usize> Action for Weather<K> {
 
     /// Only the way back from another view uses the timer.
     fn tick(&mut self, key: &Key<Self>) {
-        self.show(View::Normal, key);
+        // SDK 0.0.2 can deliver a queued tick from a previous key with the
+        // same context. Only this view's own deadline may close it.
+        if self.return_at.is_some_and(|at| Instant::now() >= at) {
+            self.show(View::Normal, key);
+        }
     }
 
     fn settings_changed(&mut self, key: &Key<Self>) {
@@ -474,15 +516,24 @@ impl<const K: usize> Action for Weather<K> {
     }
 
     fn global_settings_changed(&mut self, key: &Key<Self>) {
-        self.place(key);
+        let days = self.place(key).map_or(0, |place| {
+            key.shared::<Demo>().read(|demo| demo.days(place))
+        });
+        if self.view.for_days(days) != self.view {
+            self.show(View::Normal, key);
+        }
     }
 
     fn form(form: &mut Form) {
         key_form(form, &SPECS[K]);
     }
 
-    fn choices(field: &str, s: &Settings, _: &Globals) -> Result<Vec<Choice>, String> {
-        choices(field, s)
+    fn choices(field: &str, s: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
+        if field == "day" && SPECS[K].kind == Kind::Forecast {
+            day_choices(s, globals)
+        } else {
+            choices(field, s)
+        }
     }
 
     /// The SDK asks after every event and every change of the readings. The

@@ -286,7 +286,7 @@ fn seven_actions_say_what_they_show_for_the_same_city() {
     );
     for (id, standard, detail) in [
         ("current", "12°C Rain", "18 KM/H"),
-        ("forecast", "TODAY ↑13°C ↓7°C Rain", "RAIN 80%"),
+        ("forecast", "TODAY ↑13°C ↓7°C Rain", "RAIN 85%"),
         ("temperature", "NOW TEMP 12°C", "↑13 ↓7"),
         ("rain", "TODAY RAIN 80%", "AT 23:00"),
         ("wind", "NOW KM/H 18", "FROM SW"),
@@ -388,8 +388,8 @@ fn demo(now: &str, forecast: Forecast) -> Demo {
 
 #[test]
 fn today_changes_at_the_citys_midnight() {
-    // Midnight in Sydney (UTC+11) is 13:00 UTC.
-    let forecast = london("Australia/Sydney", "2026-01-14T00:00Z", 72, |hour| {
+    // Start at midnight on January 14 in Sydney (13:00 UTC the day before).
+    let forecast = london("Australia/Sydney", "2026-01-13T13:00Z", 72, |hour| {
         if hour.at == at("2026-01-14T12:00Z") {
             hour.celsius = Some(1.);
             hour.rain = Some(70);
@@ -424,6 +424,28 @@ fn a_day_with_a_clock_change_keeps_its_last_hour() {
     deck.appear("monday", "forecast", json!({"day":"1"}));
     assert!(image(&deck, "monday").contains("LON MON ↑10°C ↓10°C"));
     deck.finish().unwrap();
+}
+
+#[test]
+fn toronto_fixtures_have_one_reading_per_real_hour_on_clock_change_days() {
+    // Toronto starts these local dates at 05:00 and 04:00 UTC respectively.
+    for (date, start, hours) in [
+        ("2026-03-08", "2026-03-08T05:00Z", 23),
+        ("2026-11-01", "2026-11-01T04:00Z", 25),
+    ] {
+        let date = date.parse::<jiff::civil::Date>().unwrap();
+        let start = at(start);
+        let demo = fixtures::demo_at(start + 12.hours()).unwrap();
+        let toronto = &demo.places["ond"];
+        let actual: Vec<_> = toronto
+            .hours
+            .iter()
+            .filter(|hour| toronto.local(hour.at).date() == date)
+            .map(|hour| hour.at)
+            .collect();
+        let expected: Vec<_> = (0..hours).map(|h| start + h.hours()).collect();
+        assert_eq!(actual, expected, "Toronto {date}");
+    }
 }
 
 #[test]
@@ -467,6 +489,20 @@ fn absent_readings_say_no_data_and_never_zero() {
 }
 
 #[test]
+fn a_day_needs_contiguous_hourly_records_to_count_as_complete() {
+    let now = at("2026-01-14T12:00Z");
+    for gap in [24..47, 36..37] {
+        let mut forecast = london("Europe/London", "2026-01-14T00:00Z", 72, |_| {});
+        // Either only 23:00 is present on the second day, or just noon
+        // is missing. Both are incomplete, even with a full third day.
+        forecast.hours.drain(gap.clone());
+        assert_eq!(forecast.days(now), 1, "missing indices {gap:?}");
+        assert_eq!(forecast.day(now, 1).high, None, "missing indices {gap:?}");
+        assert_eq!(forecast.day(now, 2).high, Some(10.));
+    }
+}
+
+#[test]
 fn a_gap_hides_one_reading_and_an_unfinished_day_is_not_forecast() {
     // Wednesday lacks its coldest hour; Friday ends at noon.
     let mut forecast = london("Europe/London", "2026-01-14T00:00Z", 60, |hour| {
@@ -475,11 +511,12 @@ fn a_gap_hides_one_reading_and_an_unfinished_day_is_not_forecast() {
         }
     });
     forecast.sun = vec![("2026-01-15".parse().unwrap(), Daylight::PolarNight)];
+    assert_eq!(forecast.day(at("2026-01-14T04:30Z"), 2).high, None);
     let (mut deck, _shared) = controlled(demo("2026-01-14T04:30Z", forecast));
     for (id, action, day, shown) in [
         ("a", "current", "0", "LON -- Cloud"),
         ("b", "forecast", "0", "LON TODAY ↑10°C ↓10°C"),
-        ("c", "forecast", "2", "LON FRI ↑-- ↓-- No data"),
+        ("c", "forecast", "2", "LON TODAY ↑10°C ↓10°C"),
         ("d", "sun", "0", "LON TODAY ↑-- ↓-- No data"),
     ] {
         deck.appear(id, action, json!({"day":day}));
@@ -580,6 +617,58 @@ fn stepping_visits_every_available_local_day_and_wraps() {
 }
 
 #[test]
+fn an_unavailable_forecast_day_returns_to_today_without_rewriting_settings() {
+    let mut deck = Harness::start(plugin());
+    deck.appear("cycle", "forecast", json!({"press":"cycle"}));
+    assert!(image(&deck, "cycle").contains("LON TODAY"));
+    for day in ["THU", "FRI", "SAT", "SUN", "MON"] {
+        deck.press("cycle");
+        assert!(image(&deck, "cycle").contains(&format!("LON {day}")));
+    }
+
+    deck.set_globals(json!({"city":"lyr"}));
+    assert!(image(&deck, "cycle").contains("LYR TODAY ↑-9°C"));
+    deck.press("cycle");
+    assert!(image(&deck, "cycle").contains("LYR FRI ↑-12°C"));
+
+    deck.appear("saved", "forecast", json!({"day":"5"}));
+    assert!(image(&deck, "saved").contains("LYR TODAY ↑-9°C"));
+    deck.set_globals(json!({"city":"lon"}));
+    assert!(image(&deck, "saved").contains("LON MON ↑7°C"));
+    deck.finish().unwrap();
+}
+
+#[test]
+fn the_forecast_form_offers_days_for_the_effective_city() {
+    let mut deck = Harness::start(plugin());
+    deck.place("inherited", "forecast", json!({}));
+    let days = |deck: &mut Harness, key| {
+        deck.choices(key, "day", WAIT)
+            .unwrap()
+            .into_iter()
+            .map(|choice| choice.value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        days(&mut deck, "inherited"),
+        ["0", "1", "2", "3", "4", "5", "6"]
+    );
+
+    deck.set_globals(json!({"city":"lyr"}));
+    assert_eq!(days(&mut deck, "inherited"), ["0", "1", "2", "3", "4"]);
+    deck.place(
+        "override",
+        "forecast",
+        json!({"location":"point","coordinates":"51.5, -0.1"}),
+    );
+    assert_eq!(
+        days(&mut deck, "override"),
+        ["0", "1", "2", "3", "4", "5", "6"]
+    );
+    deck.finish().unwrap();
+}
+
+#[test]
 fn refresh_confirms_failures_flash_and_do_nothing_is_silent() {
     let (mut deck, shared) = controlled(Demo::default());
     let mut act = |settings: serde_json::Value| {
@@ -623,6 +712,31 @@ fn another_view_returns_ten_seconds_after_the_last_press() {
 }
 
 #[test]
+fn a_reappeared_key_gets_its_own_ten_second_preview() {
+    let (mut deck, shared) = controlled(Demo::default());
+    deck.appear("k", "current", json!({}));
+    assert!(image(&deck, "k").contains("LON 12°C"));
+    deck.press("k");
+    assert!(image(&deck, "k").contains("LON THU"));
+
+    // Stall a redraw just as output backpressure would. The input reader
+    // queues the lifecycle events first, then the old timer queues its tick.
+    shared.read(|_| {
+        deck.appear("block", "current", json!({}));
+        deck.disappear("k");
+        deck.appear("k", "current", json!({}));
+        deck.press("k");
+        assert_eq!(next(&deck, Duration::from_millis(10_500)), None);
+    });
+    assert!(image(&deck, "k").contains("LON 12°C"));
+    assert!(image(&deck, "k").contains("LON THU"));
+    assert_eq!(next(&deck, QUIET), None, "old tick closed the new preview");
+    assert_eq!(next(&deck, Duration::from_secs(9)), None);
+    assert!(image(&deck, "k").contains("LON 12°C"));
+    deck.finish().unwrap();
+}
+
+#[test]
 fn forms_offer_the_documented_defaults() {
     let deck = Harness::start(plugin());
     for id in ALL {
@@ -640,6 +754,10 @@ fn forms_offer_the_documented_defaults() {
         assert_eq!(default("background"), "transparent", "{id}");
         assert_eq!(default("location"), "inherit", "{id}");
         assert_eq!(field("day").is_some(), id == "forecast");
+        if let Some(day) = field("day") {
+            assert_eq!(day["dynamic"], true);
+            assert_eq!(day["default"], "0");
+        }
         assert!(form.to_string().contains("synthetic"), "{id}");
     }
     deck.finish().unwrap();

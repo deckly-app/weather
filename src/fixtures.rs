@@ -2,7 +2,7 @@
 
 use crate::weather::{
     Condition::{self, Cloud, Rain, Snow, Sun},
-    Daylight, Demo, Forecast, Hour,
+    Daylight, Demo, Forecast, Hour, day_bounds,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
@@ -107,7 +107,10 @@ const CITIES: &[City] = &[
 ];
 
 pub fn demo() -> Result<Demo, jiff::Error> {
-    let now: Timestamp = NOW.parse()?;
+    demo_at(NOW.parse()?)
+}
+
+pub fn demo_at(now: Timestamp) -> Result<Demo, jiff::Error> {
     let mut places = std::collections::HashMap::new();
     for city in CITIES {
         places.insert(city.id, forecast(city, now)?);
@@ -122,8 +125,9 @@ fn forecast(city: &City, now: Timestamp) -> Result<Forecast, jiff::Error> {
     let mut sun = Vec::new();
     for (ahead, row) in (0_i64..).zip(city.days) {
         let date = today.checked_add(ahead.days())?;
-        for hour in 0..24 {
-            let at = date.at(hour, 0, 0, 0).to_zoned(zone.clone())?.timestamp();
+        let (start, end) = day_bounds(date, &zone)?;
+        for at in start.series(1.hour()).take_while(|at| *at < end) {
+            let hour = at.to_zoned(zone.clone()).hour();
             hours.push(reading(city, row, hour, at));
         }
         sun.push((date, daylight(city, ahead, date, &zone)?));
