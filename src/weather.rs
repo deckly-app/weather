@@ -1,42 +1,159 @@
 //! Places, their hourly readings and what they say about a local day.
 
 use jiff::{SignedDuration, Timestamp, ToSpan, Zoned, civil::Date, tz::TimeZone};
-use std::collections::HashMap;
 
-pub struct Place {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub code: &'static str,
-    /// Latitude and longitude.
-    pub point: (f64, f64),
+/// A point as it is sent to the provider and shared by keys: hundredths of a
+/// degree, about a kilometre. Finer input says more about the user than the
+/// forecast grid can use.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Location {
+    latitude: i32,
+    longitude: i32,
 }
 
-pub const PLACES: &[Place] = &[
-    Place {
-        id: "lon",
-        point: (51.51, -0.13),
-        name: "London, England, United Kingdom",
-        code: "LON",
-    },
-    Place {
-        id: "ond",
-        point: (42.98, -81.25),
-        name: "London, Ontario, Canada",
-        code: "ONT",
-    },
-    Place {
-        id: "syd",
-        point: (-33.87, 151.21),
-        name: "Sydney, New South Wales, Australia",
-        code: "SYD",
-    },
-    Place {
-        id: "lyr",
-        point: (78.22, 15.65),
-        name: "Longyearbyen, Svalbard, Norway",
-        code: "LYR",
-    },
+impl Location {
+    pub fn new(latitude: f64, longitude: f64) -> Option<Self> {
+        if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+            return None;
+        }
+        let hundredths = |degrees: f64| (degrees * 100.).round() as i32;
+        Some(Self {
+            latitude: hundredths(latitude),
+            // The same meridian.
+            longitude: match hundredths(longitude) {
+                -18000 => 18000,
+                other => other,
+            },
+        })
+    }
+
+    pub fn degrees(self) -> (f64, f64) {
+        (
+            f64::from(self.latitude) / 100.,
+            f64::from(self.longitude) / 100.,
+        )
+    }
+}
+
+/// `51.5, -0.1`.
+pub fn coordinates(text: &str) -> Option<Location> {
+    let (latitude, longitude) = text.split_once(',')?;
+    Location::new(
+        latitude.trim().parse().ok()?,
+        longitude.trim().parse().ok()?,
+    )
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Place {
+    pub location: Location,
+    /// Name, region and country; empty for bare coordinates.
+    pub name: String,
+}
+
+/// Where a new key points, and what earlier versions saved as a city.
+const KNOWN: [(&str, &str); 4] = [
+    ("lon", "51.51,-0.13,London, England, United Kingdom"),
+    ("ond", "42.98,-81.23,London, Ontario, Canada"),
+    ("syd", "-33.87,151.21,Sydney, New South Wales, Australia"),
+    (
+        "lyr",
+        "78.22,15.65,Longyearbyen, Svalbard, Svalbard and Jan Mayen",
+    ),
 ];
+pub const DEFAULT_CITY: &str = KNOWN[0].1;
+
+/// Letters that fit in a choice's value beside the coordinates.
+const MAX_NAME_BYTES: usize = 200;
+/// What the 60 pixels of a key's first line can still show.
+const MAX_LABEL: usize = 11;
+
+impl Place {
+    pub fn new(location: Location, name: &str) -> Self {
+        let mut name: String = name.chars().filter(|c| !c.is_control()).collect();
+        let mut end = MAX_NAME_BYTES.min(name.len());
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+        Self { location, name }
+    }
+
+    /// The value of the City field: everything a key needs, so that showing
+    /// it never takes another search.
+    pub fn value(&self) -> String {
+        let (latitude, longitude) = self.location.degrees();
+        format!("{latitude},{longitude},{}", self.name)
+    }
+
+    pub fn from_value(value: &str) -> Option<Self> {
+        let known = KNOWN.iter().find(|(id, _)| *id == value);
+        let value = match known {
+            Some((_, value)) => value,
+            None if value.is_empty() => DEFAULT_CITY,
+            None => value,
+        };
+        let mut parts = value.splitn(3, ',');
+        let latitude = parts.next()?.trim().parse().ok()?;
+        let longitude = parts.next()?.trim().parse().ok()?;
+        let location = Location::new(latitude, longitude)?;
+        Some(Self::new(location, parts.next().unwrap_or_default()))
+    }
+
+    /// Capitals for the key's own lettering: the name without region and
+    /// country, or the coordinates when it has no Latin letters.
+    pub fn label(&self) -> String {
+        let town = self.name.split(',').next().unwrap_or_default();
+        let folded: String = town.chars().flat_map(fold).collect();
+        let mut words = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !words.bytes().any(|b| b.is_ascii_alphanumeric()) {
+            let (latitude, longitude) = self.location.degrees();
+            return format!("{latitude:.1} {longitude:.1}");
+        }
+        if words.len() > MAX_LABEL {
+            // Only ASCII is left.
+            words.truncate(MAX_LABEL - 1);
+            words = format!("{}.", words.trim_end_matches([' ', '-', '.', '\'']));
+        }
+        words
+    }
+}
+
+/// A letter as the key's lettering has it; nothing for one it lacks.
+fn fold(c: char) -> impl Iterator<Item = char> {
+    let c = c.to_uppercase().next().unwrap_or(c);
+    let plain = match c {
+        'A'..='Z' | '0'..='9' | ' ' | '-' | '.' | '\'' => {
+            return [Some(c), None].into_iter().flatten();
+        }
+        '’' | 'ʻ' | '‘' => "'",
+        'À'..='Å' | 'Ā' | 'Ă' | 'Ą' | 'Ǎ' | 'Ạ'..='Ặ' => "A",
+        'Æ' => "AE",
+        'Ç' | 'Ć' | 'Ĉ' | 'Ċ' | 'Č' => "C",
+        'Ð' | 'Ď' | 'Đ' => "D",
+        'È'..='Ë' | 'Ē' | 'Ĕ' | 'Ė' | 'Ę' | 'Ě' | 'Ə' | 'Ẹ'..='Ệ' => "E",
+        'Ĝ' | 'Ğ' | 'Ġ' | 'Ģ' => "G",
+        'Ĥ' | 'Ħ' | 'Ḥ' | 'Ḩ' => "H",
+        'Ì'..='Ï' | 'Ĩ' | 'Ī' | 'Ĭ' | 'Į' | 'İ' | 'Ỉ' | 'Ị' => "I",
+        'Ĵ' => "J",
+        'Ķ' | 'Ḵ' => "K",
+        'Ĺ' | 'Ļ' | 'Ľ' | 'Ŀ' | 'Ł' => "L",
+        'Ñ' | 'Ń' | 'Ņ' | 'Ň' => "N",
+        'Ò'..='Ö' | 'Ø' | 'Ō' | 'Ŏ' | 'Ő' | 'Ơ' | 'Ọ'..='Ợ' => "O",
+        'Œ' => "OE",
+        'Ŕ' | 'Ŗ' | 'Ř' => "R",
+        'Ś' | 'Ŝ' | 'Ş' | 'Š' | 'Ș' | 'Ṣ' => "S",
+        'Þ' => "TH",
+        'Ţ' | 'Ť' | 'Ŧ' | 'Ț' | 'Ṭ' => "T",
+        'Ù'..='Ü' | 'Ũ' | 'Ū' | 'Ŭ' | 'Ů' | 'Ű' | 'Ų' | 'Ư' | 'Ụ'..='Ự' => "U",
+        'Ŵ' => "W",
+        'Ý' | 'Ŷ' | 'Ÿ' | 'Ỳ'..='Ỹ' => "Y",
+        'Ź' | 'Ż' | 'Ž' | 'Ẓ' => "Z",
+        _ => "",
+    };
+    let mut letters = plain.chars();
+    [letters.next(), letters.next()].into_iter().flatten()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Condition {
@@ -69,6 +186,8 @@ pub enum Daylight {
     },
     /// The sun stays down all day.
     PolarNight,
+    /// The sun stays up all day.
+    PolarDay,
 }
 
 pub struct Forecast {
@@ -121,6 +240,26 @@ impl Forecast {
             .iter()
             .rfind(|hour| hour.at <= now)
             .filter(|hour| now < hour.at + 1.hour())
+    }
+
+    /// Whether the sun is down in the city; false when the source does not
+    /// say.
+    pub fn night(&self, now: Timestamp) -> bool {
+        // Yesterday's sunset can come after midnight.
+        let today = self.date(now, 0);
+        let days = [today.yesterday().ok(), Some(today)];
+        let mut known = false;
+        for (date, daylight) in &self.sun {
+            if !days.contains(&Some(*date)) {
+                continue;
+            }
+            match daylight {
+                Daylight::Times { rise, set } if (*rise..*set).contains(&now) => return false,
+                Daylight::PolarDay if *date == today => return false,
+                _ => known |= *date == today,
+            }
+        }
+        known
     }
 
     fn date(&self, now: Timestamp, ahead: usize) -> Date {
@@ -197,32 +336,5 @@ impl Forecast {
         .filter(|c| count(c) > 0)
         .max_by_key(count);
         day
-    }
-}
-
-/// Everything the keys show: made-up readings at a made-up moment.
-pub struct Demo {
-    pub now: Timestamp,
-    /// By [`Place::id`].
-    pub places: HashMap<&'static str, Forecast>,
-}
-
-impl Demo {
-    pub fn days(&self, place: &Place) -> usize {
-        self.places
-            .get(place.id)
-            .map_or(0, |forecast| forecast.days(self.now))
-    }
-}
-
-impl Default for Demo {
-    fn default() -> Self {
-        crate::fixtures::demo().unwrap_or_else(|e| {
-            eprintln!("Weather: no demo readings: {e}");
-            Self {
-                now: Timestamp::UNIX_EPOCH,
-                places: HashMap::new(),
-            }
-        })
     }
 }

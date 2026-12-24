@@ -2,15 +2,18 @@
 name = "weather"
 version = "0.0.1"
 edition = "2024"
-description = "Seven weather actions with synthetic offline readings. Not live weather."
+description = "Forecast weather for any city or coordinates, from Open-Meteo, on seven actions."
 authors = ["Deckly"]
 license = "MIT"
 publish = false
 
 [dependencies]
 deckly-sdk = "0.0.2"
+dirs = "7"
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
 serde_json = "1"

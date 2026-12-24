@@ -1,15 +1,28 @@
 use deckly_sdk::prelude::*;
-use std::sync::OnceLock;
+use jiff::{SignedDuration, Timestamp};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+mod cache;
 mod display;
 mod faces;
+#[cfg(test)]
 mod fixtures;
+mod http;
+mod live;
+mod provider;
+mod search;
+mod service;
 mod weather;
 
 use display::{Background, Face, Rgb};
 use faces::{Kind, Request, Units};
-use weather::{Condition, Demo, PLACES, Place};
+use http::{Access, ApiKey, Http};
+use live::Live;
+use search::Finder;
+use service::{Event, Limiter, Service, Setup};
+use weather::{Condition, DAYS, DEFAULT_CITY, Place};
 
 /// One type for every key and for the plugin's defaults. An empty field was
 /// never set.
@@ -30,6 +43,38 @@ struct Settings {
     press: String,
 }
 
+/// The rest of the plugin's own settings; keys have none of these.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Account {
+    access: String,
+    api_key: String,
+    refresh: f64,
+}
+
+/// Minutes between two requests for one place.
+const REFRESH: std::ops::RangeInclusive<u32> = 10..=180;
+const DEFAULT_REFRESH: u32 = 15;
+
+impl Account {
+    fn access(&self) -> Access {
+        if self.access != "customer" {
+            return Access::Free;
+        }
+        // An empty key can also be a locked secret store.
+        ApiKey::new(&self.api_key).map_or(Access::MissingKey, Access::Customer)
+    }
+
+    fn interval(&self) -> SignedDuration {
+        let minutes = if self.refresh > 0. {
+            self.refresh
+                .clamp(f64::from(*REFRESH.start()), f64::from(*REFRESH.end()))
+        } else {
+            f64::from(DEFAULT_REFRESH)
+        };
+        SignedDuration::from_mins(minutes as i64)
+    }
+}
+
 struct Spec {
     kind: Kind,
     id: &'static str,
@@ -45,15 +90,15 @@ const SPECS: [Spec; 7] = [
         kind: Kind::Current,
         id: "current",
         name: "Current Weather",
-        tooltip: "Synthetic current conditions • offline demo",
+        tooltip: "Condition and temperature now, for any city",
         icon: "assets/plugin.svg",
-        about: "Condition and temperature for the hour running now in the city.",
+        about: "Forecast condition and temperature for the hour running now in the city.",
     },
     Spec {
         kind: Kind::Forecast,
         id: "forecast",
         name: "Forecast",
-        tooltip: "Synthetic local-day forecast • offline demo",
+        tooltip: "Highest and lowest temperature of a local day",
         icon: "assets/forecast.svg",
         about: "↑ highest and ↓ lowest temperature of the city's local day. Detailed adds the highest hourly chance of rain or snow across the whole local day.",
     },
@@ -61,7 +106,7 @@ const SPECS: [Spec; 7] = [
         kind: Kind::Temperature,
         id: "temperature",
         name: "Temperature",
-        tooltip: "Synthetic temperature • offline demo",
+        tooltip: "Temperature now, for any city",
         icon: "assets/thermometer.svg",
         about: "The temperature for the hour running now. Detailed adds today's ↑ highest and ↓ lowest.",
     },
@@ -69,7 +114,7 @@ const SPECS: [Spec; 7] = [
         kind: Kind::Rain,
         id: "rain",
         name: "Rain Probability",
-        tooltip: "Synthetic chance of rain or snow • offline demo",
+        tooltip: "Chance of rain or snow today or this hour",
         icon: "assets/umbrella.svg",
         about: "The highest hourly chance of rain or snow in the period. TODAY counts only the hours left until midnight in the city.",
     },
@@ -77,7 +122,7 @@ const SPECS: [Spec; 7] = [
         kind: Kind::Wind,
         id: "wind",
         name: "Wind",
-        tooltip: "Synthetic wind speed • offline demo",
+        tooltip: "Wind speed and direction now",
         icon: "assets/wind.svg",
         about: "The wind speed for the hour running now; for another day, its highest hourly speed. Detailed adds where the wind blows from.",
     },
@@ -85,7 +130,7 @@ const SPECS: [Spec; 7] = [
         kind: Kind::Humidity,
         id: "humidity",
         name: "Humidity",
-        tooltip: "Synthetic relative humidity • offline demo",
+        tooltip: "Relative humidity now",
         icon: "assets/humidity.svg",
         about: "Relative humidity for the hour running now; for another day, the average. Detailed adds the day's ↑ highest and ↓ lowest.",
     },
@@ -93,14 +138,38 @@ const SPECS: [Spec; 7] = [
         kind: Kind::Sun,
         id: "sun",
         name: "Sunrise & Sunset",
-        tooltip: "Synthetic sunrise and sunset • offline demo",
+        tooltip: "Today's sunrise and sunset in a city",
         icon: "assets/horizon.svg",
         about: "↑ sunrise and ↓ sunset on the city's own clock and date. Detailed adds the time between them.",
     },
 ];
 
+/// The form has no links, so the addresses are written out.
+fn credit_form(form: &mut Form) {
+    form.section("Credits");
+    form.note("Weather data by Open-Meteo.com: https://open-meteo.com/ • Licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/");
+    form.note("Place names and coordinates by GeoNames, through Open-Meteo: https://www.geonames.org/ • CC BY 4.0, as above");
+    form.note("Changed here: values are rounded and converted, hours are grouped into the city's days, conditions are simplified to four icons, place names are shortened.");
+}
+
+fn access_form(form: &mut Form) {
+    form.section("Open-Meteo");
+    form.choice("access", "Access")
+        .option("free", "Free, for non-commercial use")
+        .option("customer", "My own subscription")
+        .default("free")
+        .help("Free access has shared limits and no key. A key that fails is shown on the keys; the plugin never goes back to free access by itself.");
+    form.secret("api_key", "API key")
+        .visible_when("access", "customer")
+        .help("From your Open-Meteo subscription. Sent only to Open-Meteo's customer servers.");
+    form.number("refresh", "Refresh every (minutes)")
+        .range(REFRESH)
+        .default(DEFAULT_REFRESH)
+        .help("For each place on a visible key, however many keys show it.");
+    form.note("Open-Meteo receives the names you search for, the coordinates of the places on visible keys, rounded to about a kilometre, and your IP address.");
+}
+
 fn location_form(form: &mut Form, local: bool) {
-    form.note("Offline demo • All readings are synthetic.");
     let mut location = form.choice("location", "Location");
     if local {
         location = location.option("inherit", "Weather default");
@@ -113,15 +182,15 @@ fn location_form(form: &mut Form, local: bool) {
         .visible_when("location", "point")
         .length(1..=64)
         .placeholder("51.5, -0.1")
-        .help("Decimal degrees, ±90 and ±180. Shows the nearest fixture, even if far away.");
+        .help("Decimal degrees, ±90 and ±180, rounded to about a kilometre.");
     form.text("search", "Find a city")
         .visible_when("location", "city")
         .length(0..=80)
-        .help("Filter by city, region or country. Refresh the list, then select a result.");
-    form.choice("city", "Fixture city")
+        .help("Type a name, or a name and its region or country: London, Ontario. Refresh the list, then select a result.");
+    form.choice("city", "City")
         .dynamic()
         .visible_when("location", "city")
-        .default("lon");
+        .default(DEFAULT_CITY);
 }
 
 /// A choice between two units; on a key also the plugin's default. Shown only
@@ -158,6 +227,8 @@ fn default_form(form: &mut Form) {
     unit_form(form, TEMPERATURE, TEMPERATURES, false, None);
     unit_form(form, WIND, WINDS, false, None);
     unit_form(form, CLOCK, CLOCKS, false, None);
+    access_form(form);
+    credit_form(form);
 }
 
 fn key_form(form: &mut Form, spec: &Spec) {
@@ -200,7 +271,7 @@ fn key_form(form: &mut Form, spec: &Spec) {
         press = press.option(value, label);
     }
     press.default(presses[0]).help(
-        "Other views return after ten seconds. Refresh only redraws in this demo; nothing is downloaded.",
+        "Other views return after ten seconds. Refresh asks for new data at most once a minute.",
     );
     location_form(form, true);
     let detailed = Some(("layout", "detailed"));
@@ -217,6 +288,7 @@ fn key_form(form: &mut Form, spec: &Spec) {
         Kind::Sun => unit_form(form, CLOCK, CLOCKS, true, None),
         _ => {}
     }
+    credit_form(form);
 }
 
 /// What a press can do, the default first.
@@ -229,37 +301,65 @@ fn presses(kind: Kind) -> &'static [&'static str] {
     }
 }
 
-fn choices(field: &str, s: &Settings) -> Result<Vec<Choice>, String> {
+/// What the forms' lists need. The SDK gives an action's `choices` neither a
+/// key nor the shared state, so this is the one global of the plugin.
+#[derive(Clone)]
+struct Forms {
+    finder: Arc<Finder>,
+    live: Shared<Live>,
+}
+
+static FORMS: Mutex<Option<Forms>> = Mutex::new(None);
+
+fn forms() -> Result<Forms, String> {
+    let forms = FORMS.lock().unwrap_or_else(PoisonError::into_inner);
+    forms.clone().ok_or("The plugin is still starting.".into())
+}
+
+fn choices(field: &str, s: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
     if field != "city" {
         return Err("Unknown field".into());
     }
-    let query = s.search.to_ascii_lowercase();
-    let matches: Vec<_> = PLACES
-        .iter()
-        .filter(|place| {
-            let name = place.name.to_ascii_lowercase();
-            query.split([',', ' ']).all(|word| name.contains(word))
-        })
-        .map(|place| Choice::new(place.id, place.name))
-        .collect();
-    if matches.is_empty() {
-        Err("No fixture matches. Clear the search to see all cities.".into())
-    } else {
-        Ok(matches)
+    if !globals.is_loaded() {
+        return Err("The plugin is still starting. Try again.".into());
     }
+    let choice = |place: &Place| Choice::new(place.value(), &place.name);
+    let selected = Place::from_value(&s.city).map(|place| {
+        // The value as saved, so that the form finds it.
+        let value = Some(&s.city).filter(|city| !city.is_empty());
+        Choice::new(value.unwrap_or(&place.value()), &place.name)
+    });
+    let query = s.search.trim();
+    // One letter finds nothing at Open-Meteo.
+    let found = if query.chars().nth(1).is_none() {
+        Place::from_value(DEFAULT_CITY).into_iter().collect()
+    } else {
+        let access = globals.get::<Account>().access();
+        forms()?.finder.find(query, &access)?
+    };
+    if found.is_empty() {
+        return Err(
+            "No city matches. Check the spelling, or put a region or country after a comma.".into(),
+        );
+    }
+    let mut choices: Vec<Choice> = found.iter().map(choice).collect();
+    if let Some(selected) = selected
+        && !choices.iter().any(|choice| choice.value == selected.value)
+    {
+        choices.push(selected);
+    }
+    Ok(choices)
 }
 
 fn day_choices(local: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
     let place = effective(local, &globals.get())
         .place
-        .ok_or("Check the fixture city or coordinates.")?;
-    // SDK choice handlers get settings, not Shared. Use the same fixed
-    // offline fixtures that initialize the running keys.
-    static FIXTURES: OnceLock<Demo> = OnceLock::new();
-    let days = FIXTURES.get_or_init(Demo::default).days(place);
-    if days == 0 {
-        return Err("No forecast days for this city.".into());
-    }
+        .ok_or("Check the city or coordinates.")?;
+    // Before the first answer: what the provider offers everywhere.
+    let days = match forms()?.live.read(|live| live.days(place.location)) {
+        0 => DAYS,
+        days => days,
+    };
     Ok((0..days)
         .map(|ahead| {
             let label = match ahead {
@@ -272,31 +372,16 @@ fn day_choices(local: &Settings, globals: &Globals) -> Result<Vec<Choice>, Strin
         .collect())
 }
 
-fn resolve(s: &Settings) -> Option<&'static Place> {
-    if s.location != "point" {
-        let id = if s.city.is_empty() { "lon" } else { &s.city };
-        return PLACES.iter().find(|place| place.id == id);
+fn resolve(s: &Settings) -> Option<Place> {
+    if s.location == "point" {
+        return Some(Place::new(weather::coordinates(&s.coordinates)?, ""));
     }
-    let (lat, lon) = s.coordinates.split_once(',')?;
-    let lat = lat.trim().parse::<f64>().ok()?;
-    let lon = lon.trim().parse::<f64>().ok()?;
-    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-        return None;
-    }
-    // Maximize the unit sphere dot product to minimize great-circle distance.
-    let similarity = |place: &Place| {
-        let (y, x) = place.point;
-        lat.to_radians().sin() * y.to_radians().sin()
-            + lat.to_radians().cos() * y.to_radians().cos() * (lon - x).to_radians().cos()
-    };
-    PLACES
-        .iter()
-        .max_by(|a, b| similarity(a).total_cmp(&similarity(b)))
+    Place::from_value(&s.city)
 }
 
 /// The key's own choices over the plugin's defaults.
 struct Effective {
-    place: Option<&'static Place>,
+    place: Option<Place>,
     units: Units,
 }
 
@@ -339,9 +424,6 @@ fn background(settings: &Settings, condition: Option<Condition>) -> Background {
     };
     Background::Fill(top, bottom)
 }
-
-/// How long a view opened by a press stays.
-const RETURN: Duration = Duration::from_secs(10);
 
 /// What a press left on the key.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -386,14 +468,21 @@ fn base_day(kind: Kind, settings: &Settings, days: usize) -> usize {
     }
 }
 
+/// Whether the key follows the plugin's defaults and those are not here yet.
+fn waits_for_defaults<A: Action<Settings = Settings>>(key: &Key<A>) -> bool {
+    let own = !matches!(key.settings().location.as_str(), "" | "inherit");
+    !own && !key.globals().is_loaded()
+}
+
 impl<const K: usize> Weather<K> {
     fn draw(&self, key: &Key<Self>) {
         let local = key.settings();
         let Effective { place, units } = effective(&local, &key.globals().get());
         let (face, condition) = match place {
-            Some(place) => key.shared::<Demo>().read(|demo| {
+            _ if waits_for_defaults(key) => (message("...", "Loading"), None),
+            Some(place) => key.shared::<Live>().read(|live| {
                 let kind = SPECS[K].kind;
-                let days = demo.days(place);
+                let days = live.days(place.location);
                 let mut request = Request {
                     kind,
                     ahead: base_day(kind, &local, days),
@@ -406,7 +495,7 @@ impl<const K: usize> Weather<K> {
                     View::Day(ahead) => request.ahead = ahead,
                     View::OtherUnit => request.units.fahrenheit = !units.fahrenheit,
                 }
-                faces::face(place, demo, request)
+                faces::face(&place, live, request)
             }),
             None => (no_location(), None),
         };
@@ -414,21 +503,35 @@ impl<const K: usize> Weather<K> {
         key.set_image(&display::render(&face, &local.layout, background));
     }
 
-    /// The key's place; flashes the key when there is none.
-    fn place(&self, key: &Key<Self>) -> Option<&'static Place> {
+    /// Tells the service which place this key shows; flashes the key when
+    /// there is none.
+    fn follow(&self, key: &Key<Self>) -> Option<Place> {
+        if waits_for_defaults(key) {
+            return None;
+        }
         let place = effective(&key.settings(), &key.globals().get()).place;
         if place.is_none() {
-            eprintln!("Weather: check the fixture city or coordinates");
+            eprintln!("Weather: check the city or coordinates");
             key.show_alert();
+        }
+        // A step of a Multi Action shows nothing, and Deckly never says when
+        // it is gone.
+        if !key.in_multi_action() {
+            let event = Event::Want {
+                key: key.context().to_owned(),
+                location: place.as_ref().map(|place| place.location),
+            };
+            key.shared::<Live>().read(|live| live.send(event));
         }
         place
     }
 
     fn show(&mut self, view: View, key: &Key<Self>) {
         self.view = view;
-        self.return_at = (view != View::Normal).then(|| Instant::now() + RETURN);
+        let stay = key.shared::<Live>().read(|live| live.preview);
+        self.return_at = (view != View::Normal).then(|| Instant::now() + stay);
         if self.return_at.is_some() {
-            key.every(RETURN);
+            key.every(stay);
         } else {
             key.stop_timer();
         }
@@ -449,9 +552,17 @@ impl<const K: usize> Weather<K> {
     }
 }
 
+fn message(value: &str, meaning: &'static str) -> Face {
+    Face {
+        value: value.into(),
+        meaning,
+        icon: include_str!("../assets/unknown.svg"),
+        ..Default::default()
+    }
+}
+
 fn no_location() -> Face {
     Face {
-        label: "DEMO".into(),
         value: "NO LOC".into(),
         meaning: "Check location",
         icon: include_str!("../assets/location.svg"),
@@ -468,7 +579,15 @@ impl<const K: usize> Action for Weather<K> {
     type Settings = Settings;
 
     fn key_appear(&mut self, key: &Key<Self>) {
-        self.place(key);
+        self.follow(key);
+    }
+
+    fn key_disappear(&mut self, key: &Key<Self>) {
+        let event = Event::Want {
+            key: key.context().to_owned(),
+            location: None,
+        };
+        key.shared::<Live>().read(|live| live.send(event));
     }
 
     fn key_down(&mut self, key: &Key<Self>) {
@@ -480,12 +599,29 @@ impl<const K: usize> Action for Weather<K> {
         if press == "none" {
             return;
         }
-        let Some(place) = self.place(key) else {
+        let Some(place) = self.follow(key) else {
             return;
         };
-        let days = key.shared::<Demo>().read(|demo| demo.days(place));
+        let live = key.shared::<Live>();
+        if press == "refresh" {
+            self.show(View::Normal, key);
+            let key = key.clone();
+            let event = Event::Refresh {
+                location: place.location,
+                reply: Box::new(move |worked| {
+                    if worked {
+                        key.show_ok();
+                    } else {
+                        key.show_alert();
+                    }
+                }),
+            };
+            live.read(|live| live.send(event));
+            return;
+        }
+        let days = live.read(|live| live.days(place.location));
         if days == 0 {
-            eprintln!("Weather: no readings for {}", place.name);
+            eprintln!("Weather: no readings for this key's place");
             key.show_alert();
             return;
         }
@@ -496,9 +632,6 @@ impl<const K: usize> Action for Weather<K> {
             _ => View::Normal,
         };
         self.show(view, key);
-        if press == "refresh" {
-            key.show_ok();
-        }
     }
 
     /// Only the way back from another view uses the timer.
@@ -512,12 +645,12 @@ impl<const K: usize> Action for Weather<K> {
 
     fn settings_changed(&mut self, key: &Key<Self>) {
         self.show(View::Normal, key);
-        self.place(key);
+        self.follow(key);
     }
 
     fn global_settings_changed(&mut self, key: &Key<Self>) {
-        let days = self.place(key).map_or(0, |place| {
-            key.shared::<Demo>().read(|demo| demo.days(place))
+        let days = self.follow(key).map_or(0, |place| {
+            key.shared::<Live>().read(|live| live.days(place.location))
         });
         if self.view.for_days(days) != self.view {
             self.show(View::Normal, key);
@@ -532,7 +665,7 @@ impl<const K: usize> Action for Weather<K> {
         if field == "day" && SPECS[K].kind == Kind::Forecast {
             day_choices(s, globals)
         } else {
-            choices(field, s)
+            choices(field, s, globals)
         }
     }
 
@@ -544,7 +677,29 @@ impl<const K: usize> Action for Weather<K> {
     }
 }
 
-fn plugin() -> Plugin {
+fn plugin(setup: Setup, started: impl FnOnce(&Running, Forms) + Send + 'static) -> Plugin {
+    let (events, inbox) = channel();
+    let account = events.clone();
+    let start = move |running: &Running| {
+        let live = running.shared::<Live>();
+        live.update(|live| {
+            live.clock = setup.clock.clone();
+            live.preview = setup.preview;
+            live.service = Some(events.clone());
+        });
+        let limiter = Arc::new(Mutex::new(Limiter::default()));
+        let (transport, clock) = (setup.transport.clone(), setup.clock.clone());
+        let forms = Forms {
+            finder: Arc::new(Finder::new(transport, clock, limiter.clone())),
+            live: live.clone(),
+        };
+        started(running, forms);
+        let service = Service::new(setup, live, events, limiter);
+        let thread = std::thread::Builder::new().name("weather-service".into());
+        if let Err(e) = thread.spawn(move || service.run(inbox)) {
+            eprintln!("Weather: cannot start: {e}");
+        }
+    };
     Plugin::new("com.deckly.weather", "Weather")
         .version(env!("CARGO_PKG_VERSION"))
         .author("Deckly")
@@ -560,11 +715,29 @@ fn plugin() -> Plugin {
         .action::<Weather<6>>()
         .icon("assets/plugin.svg")
         .form(default_form)
-        .on_choices(|field, g| choices(field, &g.get::<Settings>()))
+        .on_choices(|field, g| choices(field, &g.get::<Settings>(), g))
+        .on_global_settings(move |globals| {
+            let settings = globals.get::<Account>();
+            let _ = account.send(Event::Account {
+                access: settings.access(),
+                interval: settings.interval(),
+            });
+        })
+        .on_start(start)
 }
 
 fn main() {
-    plugin().run_or_exit()
+    let setup = Setup {
+        transport: Arc::new(Http::new()),
+        clock: Arc::new(Timestamp::now),
+        cache: cache::path(),
+        random: service::random,
+        preview: Duration::from_secs(10),
+    };
+    let started = |_: &Running, forms| {
+        *FORMS.lock().unwrap_or_else(PoisonError::into_inner) = Some(forms);
+    };
+    plugin(setup, started).run_or_exit()
 }
 
 #[cfg(test)]
