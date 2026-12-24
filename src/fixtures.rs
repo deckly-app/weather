@@ -1,10 +1,18 @@
-//! Synthetic readings for the offline demo. Nobody measured or forecast them.
+//! Synthetic readings, for tests only: the plugin itself is built without
+//! them. Nobody measured or forecast them.
 
 use crate::weather::{
     Condition::{self, Cloud, Rain, Snow, Sun},
-    Daylight, Demo, Forecast, Hour, day_bounds,
+    Daylight, Forecast, Hour, day_bounds,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+
+/// Synthetic forecasts at a made-up moment.
+pub struct Demo {
+    pub now: Timestamp,
+    /// By the short names earlier versions saved.
+    pub places: std::collections::HashMap<&'static str, Forecast>,
+}
 
 /// Wednesday 23:30 in London and Thursday already in Sydney and Svalbard.
 const NOW: &str = "2026-01-14T23:30:00Z";

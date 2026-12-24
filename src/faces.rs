@@ -1,7 +1,8 @@
 //! Turns a city's readings into what one key says.
 
 use crate::display::Face;
-use crate::weather::{Condition, Day, Daylight, Demo, Forecast, Place};
+use crate::live::{Live, Trouble};
+use crate::weather::{Condition, Day, Daylight, Forecast, Place};
 use jiff::Timestamp;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,27 +118,53 @@ fn from(degrees: Option<f64>) -> String {
     degrees.map_or(String::new(), |d| format!("FROM {}", compass(d)))
 }
 
+/// Why there is nothing to show for a place, in words that fit a key.
+fn no_reading(place: &Place, trouble: Option<Trouble>) -> Face {
+    let (value, meaning) = match trouble {
+        None => ("...", "Loading"),
+        Some(Trouble::Offline) => ("OFFLINE", "No connection to Open-Meteo"),
+        Some(Trouble::Limited) => ("LIMIT", "Open-Meteo request limit reached"),
+        Some(Trouble::Key) => ("API KEY", "Check the Open-Meteo API key"),
+        Some(Trouble::MissingKey) => ("API KEY", "Enter the Open-Meteo API key"),
+        Some(Trouble::Service) => ("NO DATA", "Open-Meteo gave no usable answer"),
+    };
+    Face {
+        label: place.label(),
+        value: value.into(),
+        meaning,
+        icon: include_str!("../assets/unknown.svg"),
+        error: trouble.is_some(),
+        ..Default::default()
+    }
+}
+
 /// The face, and the condition a weather-dependent background follows.
-pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condition>) {
+pub fn face(place: &Place, live: &Live, request: Request) -> (Face, Option<Condition>) {
     let Request {
         kind, ahead, units, ..
     } = request;
-    let forecast = demo.places.get(place.id);
-    let hour = forecast.and_then(|f| f.hour(demo.now));
-    let day = forecast.map_or_else(Day::default, |f| f.day(demo.now, ahead));
+    let reading = match live.shown(place.location) {
+        Ok(reading) => reading,
+        Err(trouble) => return (no_reading(place, trouble), None),
+    };
+    let time = live.now();
+    let forecast = &reading.forecast;
+    let hour = forecast.hour(time);
+    let day: Day = forecast.day(time, ahead);
     let now = ahead == 0 && kind != Kind::Forecast;
     let condition = if now {
         hour.and_then(|h| h.condition)
     } else {
         day.condition
     };
-    let date = match (ahead, forecast) {
-        (0, _) => "TODAY".into(),
-        (_, Some(_)) => day.date.strftime("%a").to_string().to_uppercase(),
-        (_, None) => format!("+{ahead}"),
+    let date = match ahead {
+        0 => "TODAY".into(),
+        _ => day.date.strftime("%a").to_string().to_uppercase(),
     };
     let mut face = Face {
-        label: format!("DEMO {}", place.code),
+        label: place.label(),
+        age: live.age(reading),
+        credit: true,
         period: if now { "NOW".into() } else { date.clone() },
         ..Default::default()
     };
@@ -166,14 +193,14 @@ pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condi
             if now && request.this_hour {
                 face.period = "1 HR".into();
                 face.value = percent(hour.and_then(|h| h.rain));
-                if let (Some(forecast), Some(hour)) = (forecast, hour) {
+                if let Some(hour) = hour {
                     let end = hour.at + jiff::SignedDuration::from_hours(1);
                     face.detail = format!("TO {}", units.hour(forecast, end));
                 }
             } else {
                 face.period = date;
                 face.value = percent(day.remaining_rain.map(|(chance, _)| chance));
-                if let (Some(forecast), Some((_, at))) = (forecast, day.remaining_rain) {
+                if let Some((_, at)) = day.remaining_rain {
                     face.detail = format!("AT {}", units.hour(forecast, at));
                 }
             }
@@ -210,8 +237,8 @@ pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condi
         Kind::Sun => {
             face.period = date;
             face.icon = include_str!("../assets/horizon.svg");
-            let (value, second) = match (day.sun, forecast) {
-                (Some(Daylight::Times { rise, set }), Some(forecast)) => {
+            let (value, second) = match day.sun {
+                Some(Daylight::Times { rise, set }) => {
                     let minutes = set.duration_since(rise).as_mins();
                     if minutes > 0 {
                         face.detail = format!("{}H {}M", minutes / 60, minutes % 60);
@@ -219,7 +246,8 @@ pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condi
                     let clock = |time| units.clock(forecast, time);
                     (format!("↑{}", clock(rise)), format!("↓{}", clock(set)))
                 }
-                (Some(Daylight::PolarNight), _) => ("POLAR".into(), "NIGHT".into()),
+                Some(Daylight::PolarNight) => ("POLAR".into(), "NIGHT".into()),
+                Some(Daylight::PolarDay) => ("POLAR".into(), "DAY".into()),
                 _ => (format!("↑{MISSING}"), format!("↓{MISSING}")),
             };
             (face.value, face.second) = (value, second);
@@ -229,6 +257,10 @@ pub fn face(place: &Place, demo: &Demo, request: Request) -> (Face, Option<Condi
         let unknown = include_str!("../assets/unknown.svg");
         face.icon = condition.map_or(unknown, Condition::icon);
         face.meaning = condition.map_or("", Condition::name);
+        if now && condition == Some(Condition::Sun) && forecast.night(time) {
+            face.icon = include_str!("../assets/moon.svg");
+            face.meaning = "Clear";
+        }
     }
     if face.meaning.is_empty() && face.value.contains(MISSING) {
         face.meaning = "No data";

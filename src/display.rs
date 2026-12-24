@@ -3,7 +3,7 @@ use super::Image;
 /// What a key says, before a layout decides how much of it fits.
 #[derive(Default)]
 pub struct Face {
-    /// `DEMO` and the place, on every face.
+    /// The place, on every face.
     pub label: String,
     /// The time a value covers and what it measures; both empty on the plain
     /// Current Weather face.
@@ -18,6 +18,10 @@ pub struct Face {
     /// Only the Detailed layout has room for it.
     pub detail: String,
     pub error: bool,
+    /// How old the readings are, when they may no longer be current.
+    pub age: Option<String>,
+    /// Names the provider; on every face with its readings.
+    pub credit: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -70,14 +74,20 @@ fn glyph(c: char) -> &'static str {
         'L' => "M0 0V6H4",
         'M' => "M0 6V0L2 3 4 0V6",
         'N' => "M0 6V0L4 6V0",
+        'J' => "M4 0V4Q4 6 2 6T0 4",
         'P' => "M0 6V0H2Q4 0 4 1.5T2 3H0",
+        'Q' => "M0 2Q0 0 2 0T4 2V4Q4 6 2 6T0 4ZM2.6 4.4L4 6",
         'R' => "M0 6V0H2Q4 0 4 1.5T2 3H0M2 3L4 6",
         'S' => "M4 .5Q0 -1 0 1.5C0 3.5 4 2.5 4 4.5Q4 7 0 5.5",
         'T' => "M0 0H4M2 0V6",
         'U' => "M0 0V4Q0 6 2 6T4 4V0",
         'V' => "M0 0L2 6 4 0",
         'W' => "M0 0L1 6 2 2 3 6 4 0",
+        'X' => "M0 0L4 6M4 0L0 6",
         'Y' => "M0 0L2 3 4 0M2 3V6",
+        'Z' => "M0 0H4L0 6H4",
+        '.' => "M2 5.9V6",
+        '\'' => "M2 0V1.4",
         '°' => "M0 1A1 1 0 1 0 2 1A1 1 0 1 0 0 1",
         _ => "",
     }
@@ -188,6 +198,8 @@ fn content(face: &Face, layout: &str, ink: &str, accent: &str, light: bool) -> S
     }
 }
 
+/// As large as a permanent line on a 72 × 72 key gets.
+const CREDIT: &str = "OPEN-METEO";
 const DARK: &str = "#0b1826";
 
 pub fn render(face: &Face, layout: &str, background: Background) -> Image {
@@ -225,8 +237,27 @@ pub fn render(face: &Face, layout: &str, background: Background) -> Image {
         detail,
     ];
     let title: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
-    let title = title.join(" ");
-    let content = content(face, layout, ink, accent, light);
+    let mut title = title.join(" ");
+    let mut content = content(face, layout, ink, accent, light);
+    // The credit, and the age above it, take rows of their own at the bottom
+    // and the rest shrinks to make room: nothing is left out for them.
+    if face.credit {
+        let scale = if face.age.is_some() { 0.77 } else { 0.9 };
+        let left = 36. * (1. - scale);
+        content = format!(r#"<g transform="translate({left} 0) scale({scale})">{content}</g>"#);
+        if let Some(age) = &face.age {
+            content += &line(
+                age,
+                (36., 54.),
+                1.,
+                62.,
+                if light { "#8a3b00" } else { "#ffca73" },
+            );
+            title += &format!(" {age}");
+        }
+        content += &line(CREDIT, (36., 63.), 0.85, 64., accent);
+        title += " Open-Meteo";
+    }
     let filter = |id: &str, color: &str| {
         format!(
             r##"<filter id="{id}" filterUnits="userSpaceOnUse" x="0" y="0" width="72" height="72" color-interpolation-filters="sRGB">

@@ -1,29 +1,20 @@
 use super::*;
-use crate::weather::{Condition, Daylight, Demo, Forecast, Hour};
+use crate::fixtures::{self, Demo};
+use crate::http::{Endpoint, Failure, Transport};
+use crate::live::{Clock, Reading, Trouble};
+use crate::weather::{Condition, Daylight, Forecast, Hour, Location};
 use deckly_sdk::testing::Harness;
-use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use jiff::{ToSpan, tz::TimeZone};
 use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg,
 };
 use serde_json::json;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(3);
-
-#[test]
-fn search_disambiguates_places_in_both_forms() {
-    let mut deck = Harness::start(plugin());
-    deck.set_globals(json!({"search":"LONDON"}));
-    let cities = deck.plugin_choices("city", WAIT).unwrap();
-    assert_eq!(cities.len(), 2);
-    assert_eq!(cities[0].label, "London, England, United Kingdom");
-    assert_eq!(cities[1].label, "London, Ontario, Canada");
-    assert_ne!(cities[0].value, cities[1].value);
-    deck.place("k", "current", json!({"search":"ont can"}));
-    assert_eq!(deck.choices("k", "city", WAIT).unwrap(), cities[1..]);
-    deck.finish().unwrap();
-}
 
 fn image(deck: &Harness, id: &str) -> String {
     use deckly_sdk::protocol::PluginMessage;
@@ -38,39 +29,37 @@ fn image(deck: &Harness, id: &str) -> String {
 
 #[test]
 fn standard_shows_demo_conditions_and_respects_independent_overrides() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     deck.set_globals(json!({"city":"syd","temperature":"f"}));
     deck.appear("home", "current", json!({}));
-    assert!(image(&deck, "home").contains("DEMO SYD 86°F Sun"));
+    assert!(image(&deck, "home").contains("SYDNEY 86°F Sun"));
     deck.appear(
         "away",
         "current",
         json!({"location":"city","city":"ond","temperature":"c"}),
     );
-    assert!(image(&deck, "away").contains("DEMO ONT -5°C Snow"));
+    assert!(image(&deck, "away").contains("LONDON -5°C Snow"));
     deck.set_globals(json!({"city":"lon","temperature":"c"}));
-    assert!(image(&deck, "home").contains("DEMO LON 12°C Rain"));
+    assert!(image(&deck, "home").contains("LONDON 12°C Rain"));
     deck.change_settings(
         "away",
         json!({"location":"city","city":"ond","temperature":"f"}),
     );
-    assert!(image(&deck, "away").contains("DEMO ONT 23°F Snow"));
+    assert!(image(&deck, "away").contains("LONDON 23°F Snow"));
     deck.finish().unwrap();
 }
 
 #[test]
-fn coordinates_pick_nearest_fixture_and_invalid_entries_replace_old_readings() {
-    let mut deck = Harness::start(plugin());
-    deck.set_globals(json!({"location":"point","coordinates":" -33.9, 151.2 "}));
+fn coordinates_are_used_as_entered_and_invalid_entries_replace_old_readings() {
+    let mut deck = fixtures();
+    deck.set_globals(json!({"location":"point","coordinates":" -33.8701, 151.2099 "}));
     deck.appear("k", "current", json!({}));
-    assert!(image(&deck, "k").contains("DEMO SYD 30°C"));
-    deck.change_settings("k", json!({"location":"point","coordinates":"43,-81"}));
-    assert!(image(&deck, "k").contains("DEMO ONT -5°C"));
-    for input in ["91,0", "0,181", "NaN,0", "0", "0,0,0"] {
+    assert!(image(&deck, "k").contains("<title>-33.9 151.2 30°C"));
+    for input in ["91,0", "0,181", "NaN,0", "0", "0,0,0", ""] {
         deck.change_settings("k", json!({"location":"point","coordinates":input}));
         assert!(image(&deck, "k").contains("Check location"));
         deck.change_settings("k", json!({"location":"inherit","city":"lon"}));
-        assert!(image(&deck, "k").contains("DEMO SYD"));
+        assert!(image(&deck, "k").contains("151.2 30°C"));
     }
     deck.finish().unwrap();
 }
@@ -95,8 +84,9 @@ const WALLPAPERS: [&str; 3] = [
 /// WEATHER_PREVIEW to a path to look at them.
 #[test]
 fn compare_device_size_layouts() {
-    let mut deck = Harness::start(plugin());
-    let mut sheet = Pixmap::new(4 * 248 - 8, 560).unwrap();
+    let (mut deck, time) = controlled(fixtures::demo().unwrap());
+    let live = time.1.clone().unwrap();
+    let mut sheet = Pixmap::new(5 * 248 - 8, 560).unwrap();
     let mut put = |tile: &Pixmap, x: i32, y: i32| {
         let paint = Default::default();
         sheet.draw_pixmap(x, y, tile.as_ref(), &paint, Transform::identity(), None);
@@ -133,7 +123,8 @@ fn compare_device_size_layouts() {
     let mut plain = Pixmap::new(240, 560).unwrap();
     plain.fill(resvg::tiny_skia::Color::from_rgba8(96, 96, 96, 255));
     put(&plain, 3 * 248, 0);
-    // The last panel, one row each: dynamic, light and dark custom colours,
+    put(&plain, 4 * 248, 0);
+    // The fourth panel, one row each: dynamic, light and dark custom colours,
     // gaps, a wrong location, other days and 12-hour clocks.
     let extra = [
         ("current", json!({"city":"syd","background":"dynamic"})),
@@ -189,6 +180,59 @@ fn compare_device_size_layouts() {
         deck.disappear("k");
         put(&tile, 3 * 248 + i % 3 * 80 + 4, i / 3 * 80 + 4);
     }
+    // The last panel: old readings, a clear night, then keys without one.
+    let mut tile = |deck: &mut Harness, i: i32, action: &str, settings: serde_json::Value| {
+        // A name of its own: a drawing of the key before may still come.
+        let key = format!("tile {i}");
+        deck.appear(&key, action, settings);
+        let tile = render(&image(deck, &key));
+        deck.disappear(&key);
+        assert!((0..72).all(|x| tile.pixel(x, 71).unwrap().alpha() == 0 || i / 3 == 3));
+        put(&tile, 4 * 248 + i % 3 * 80 + 4, i / 3 * 80 + 4);
+    };
+    // Three hours on it is half past one in Sydney and night in London.
+    time.set(time.now() + 3.hours());
+    for (row, action) in (0..).zip(["current", "forecast", "temperature"]) {
+        for (column, layout) in (0..).zip(LAYOUTS) {
+            let i = row * 3 + column;
+            tile(&mut deck, i, action, json!({"layout":layout}));
+        }
+    }
+    for (i, background, color) in [
+        (9, "dynamic", ""),
+        (10, "custom", "#ffffff"),
+        (11, "custom", "#ffd84d"),
+    ] {
+        let settings = json!({"background":background,"color":color,"layout":"detailed"});
+        tile(&mut deck, i, "wind", settings);
+    }
+    let sunny = json!({"location":"city","city":"syd","layout":"detailed"});
+    tile(&mut deck, 12, "current", sunny.clone());
+    time.set(time.now() + 10.hours());
+    live.update(|live| {
+        for reading in live.readings.values_mut() {
+            reading.fetched = time.now();
+        }
+    });
+    tile(&mut deck, 13, "current", sunny);
+    tile(
+        &mut deck,
+        14,
+        "sun",
+        json!({"location":"city","city":"syd"}),
+    );
+    let nowhere = |name: &str| json!({"location":"city","city":format!("1,2,{name}")});
+    for (i, name, trouble) in [
+        (15, "Kaliningrad", None),
+        (16, "Zürich", Some(Trouble::Offline)),
+        (17, "Jacksonville", Some(Trouble::Limited)),
+        (18, "Québec", Some(Trouble::Key)),
+        (19, "Xi'an", Some(Trouble::Service)),
+        (20, "東京", Some(Trouble::Service)),
+    ] {
+        live.update(|live| live.trouble = trouble);
+        tile(&mut deck, i, "current", nowhere(name));
+    }
     deck.finish().unwrap();
     if let Some(path) = std::env::var_os("WEATHER_PREVIEW") {
         sheet.save_png(path).unwrap();
@@ -197,20 +241,20 @@ fn compare_device_size_layouts() {
 
 #[test]
 fn detailed_rounds_temperature_and_wind_with_independent_unit_choices() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     deck.set_globals(json!({"temperature":"f","wind":"mph"}));
     deck.appear("k", "current", json!({"layout":"detailed"}));
-    assert!(image(&deck, "k").contains("DEMO LON 54°F Rain 11 MPH"));
+    assert!(image(&deck, "k").contains("LONDON 54°F Rain 11 MPH"));
     deck.change_settings("k", json!({"layout":"detailed","wind":"kmh"}));
-    assert!(image(&deck, "k").contains("DEMO LON 54°F Rain 18 KM/H"));
+    assert!(image(&deck, "k").contains("LONDON 54°F Rain 18 KM/H"));
     deck.change_settings("k", json!({"layout":"detailed","temperature":"c"}));
-    assert!(image(&deck, "k").contains("DEMO LON 12°C Rain 11 MPH"));
+    assert!(image(&deck, "k").contains("LONDON 12°C Rain 11 MPH"));
     deck.finish().unwrap();
 }
 
 #[test]
 fn faces_and_errors_are_transparent_until_a_background_is_chosen() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     let alpha = |svg: &str| {
         let tile = render(svg);
         let clear = tile.pixels().iter().filter(|p| p.alpha() == 0).count();
@@ -233,7 +277,7 @@ fn faces_and_errors_are_transparent_until_a_background_is_chosen() {
 
 #[test]
 fn dynamic_background_follows_the_weather_and_custom_uses_the_chosen_colour() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     let mut seen = Vec::new();
     for city in ["lon", "ond", "syd"] {
         let settings = json!({"location":"city","city":city,"background":"dynamic"});
@@ -276,7 +320,7 @@ const ALL: [&str; 7] = [
 
 #[test]
 fn seven_actions_say_what_they_show_for_the_same_city() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     let ids: Vec<_> = deck.manifest().actions.iter().map(|a| &a.id).collect();
     assert_eq!(
         ids,
@@ -294,10 +338,10 @@ fn seven_actions_say_what_they_show_for_the_same_city() {
         ("sun", "TODAY ↑08:00 ↓16:17", "8H 17M"),
     ] {
         deck.appear(id, id, json!({}));
-        let title = format!("<title>DEMO LON {standard}</title>");
+        let title = format!("<title>LONDON {standard} Open-Meteo</title>");
         assert!(image(&deck, id).contains(&title), "{id}");
         deck.change_settings(id, json!({"layout":"detailed"}));
-        let title = format!("<title>DEMO LON {standard} {detail}</title>");
+        let title = format!("<title>LONDON {standard} {detail} Open-Meteo</title>");
         assert!(image(&deck, id).contains(&title), "{id} detailed");
     }
     deck.finish().unwrap();
@@ -305,52 +349,151 @@ fn seven_actions_say_what_they_show_for_the_same_city() {
 
 #[test]
 fn units_clock_and_rain_period_follow_globals_until_a_key_overrides_them() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     deck.set_globals(json!({"city":"syd","temperature":"f","wind":"mph","clock":"12"}));
     for (id, action, settings, shown) in [
-        ("a", "forecast", json!({"day":"1"}), "SYD FRI ↑77°F ↓68°F"),
+        (
+            "a",
+            "forecast",
+            json!({"day":"1"}),
+            "SYDNEY FRI ↑77°F ↓68°F",
+        ),
         (
             "b",
             "forecast",
             json!({"temperature":"c"}),
-            "SYD TODAY ↑33°C ↓22°C",
+            "SYDNEY TODAY ↑33°C ↓22°C",
         ),
-        ("c", "wind", json!({}), "SYD NOW MPH 7"),
-        ("d", "wind", json!({"wind":"kmh"}), "SYD NOW KM/H 11"),
-        ("e", "sun", json!({}), "SYD TODAY ↑5:59AM ↓8:08PM"),
-        ("f", "sun", json!({"clock":"24"}), "SYD TODAY ↑05:59 ↓20:08"),
+        ("c", "wind", json!({}), "SYDNEY NOW MPH 7"),
+        ("d", "wind", json!({"wind":"kmh"}), "SYDNEY NOW KM/H 11"),
+        ("e", "sun", json!({}), "SYDNEY TODAY ↑5:59AM ↓8:08PM"),
+        (
+            "f",
+            "sun",
+            json!({"clock":"24"}),
+            "SYDNEY TODAY ↑05:59 ↓20:08",
+        ),
         (
             "g",
             "sun",
             json!({"location":"city","city":"lon"}),
-            "LON TODAY ↑8:00AM ↓4:17PM",
+            "LONDON TODAY ↑8:00AM ↓4:17PM",
         ),
         // 10:30 in Sydney: the hour from 10 to 11.
         (
             "h",
             "rain",
             json!({"period":"hour","layout":"detailed"}),
-            "SYD 1 HR RAIN 2% TO 11AM",
+            "SYDNEY 1 HR RAIN 2% TO 11AM",
         ),
     ] {
         deck.appear(id, action, settings);
         let svg = image(&deck, id);
         assert!(
-            svg.contains(&format!("DEMO {shown}")),
+            svg.contains(&format!("<title>{shown}")),
             "{shown}: {svg:.200}"
         );
     }
     deck.finish().unwrap();
 }
 
-/// A deck whose every city has this forecast, and the way to change it.
-fn controlled(demo: Demo) -> (Harness, Shared<Demo>) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let deck = Harness::start(plugin().on_start(move |plugin| {
-        plugin.shared::<Demo>().set(demo);
-        tx.send(plugin.shared::<Demo>()).unwrap();
-    }));
-    (deck, rx.recv().unwrap())
+/// The plugin's clock, moved by the test.
+#[derive(Clone)]
+struct Time(Arc<AtomicI64>, Option<Shared<Live>>);
+
+impl Time {
+    fn new(now: Timestamp) -> Self {
+        Self(Arc::new(AtomicI64::new(now.as_second())), None)
+    }
+
+    fn clock(&self) -> Clock {
+        let time = self.0.clone();
+        Arc::new(move || Timestamp::from_second(time.load(Ordering::SeqCst)).unwrap())
+    }
+
+    fn now(&self) -> Timestamp {
+        (self.clock())()
+    }
+
+    /// Sets the clock and lets everything look at it.
+    fn set(&self, now: Timestamp) {
+        self.0.store(now.as_second(), Ordering::SeqCst);
+        if let Some(live) = &self.1 {
+            live.read(|live| live.send(Event::Wake));
+        }
+    }
+
+    fn pass(&self, minutes: i64) {
+        self.set(self.now() + SignedDuration::from_mins(minutes));
+    }
+}
+
+/// The preview's ten seconds, shortened: its timer is the SDK's and real.
+const PREVIEW: Duration = Duration::from_secs(2);
+
+struct NoNetwork;
+
+impl Transport for NoNetwork {
+    fn get(
+        &self,
+        _: Endpoint,
+        _: &Access,
+        _: &[(&str, String)],
+        _: Timestamp,
+    ) -> Result<String, Failure> {
+        Err(Failure::Offline)
+    }
+}
+
+/// Starts the plugin; returns once Deckly's settings have reached it.
+fn start(setup: Setup) -> (Harness, Forms, Receiver<()>) {
+    let (tx, rx) = channel();
+    let (passed, passes) = channel();
+    let plugin = plugin(setup, move |running, forms| {
+        tx.send((running.globals().clone(), forms)).unwrap();
+    });
+    // The plugin has no buttons; this one tells that every event before it
+    // was handled.
+    let deck = Harness::start(plugin.on_button(move |_, _| passed.send(()).unwrap()));
+    let (globals, forms) = rx.recv().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !globals.is_loaded() {
+        assert!(Instant::now() < deadline, "no settings");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    (deck, forms, passes)
+}
+
+/// A deck with these forecasts, just fetched, and no network.
+fn controlled(demo: Demo) -> (Harness, Time) {
+    let mut time = Time::new(demo.now);
+    let (deck, forms, _) = start(Setup {
+        transport: Arc::new(NoNetwork),
+        clock: time.clock(),
+        cache: None,
+        random: || 0.,
+        preview: PREVIEW,
+    });
+    forms.live.update(|live| {
+        for (id, forecast) in demo.places {
+            let reading = Reading {
+                forecast,
+                fetched: demo.now,
+                saved: false,
+            };
+            live.readings.insert(place(id), reading);
+        }
+    });
+    time.1 = Some(forms.live);
+    (deck, time)
+}
+
+fn place(id: &str) -> Location {
+    Place::from_value(id).unwrap().location
+}
+
+fn fixtures() -> Harness {
+    controlled(fixtures::demo().unwrap()).0
 }
 
 fn at(time: &str) -> Timestamp {
@@ -400,12 +543,12 @@ fn today_changes_at_the_citys_midnight() {
     });
     let (mut deck, shared) = controlled(demo("2026-01-14T12:59:59Z", forecast));
     deck.appear("k", "forecast", json!({"layout":"detailed"}));
-    assert!(image(&deck, "k").contains("LON TODAY ↑10°C ↓1°C Cloud RAIN 70%"));
+    assert!(image(&deck, "k").contains("LONDON TODAY ↑10°C ↓1°C Cloud RAIN 70%"));
     deck.appear("next", "forecast", json!({"day":"1"}));
-    assert!(image(&deck, "next").contains("LON THU ↑25°C ↓10°C"));
+    assert!(image(&deck, "next").contains("LONDON THU ↑25°C ↓10°C"));
 
-    shared.update(|demo| demo.now = at("2026-01-14T13:00Z"));
-    assert!(image(&deck, "k").contains("LON TODAY ↑25°C ↓10°C Cloud RAIN 10%"));
+    shared.set(at("2026-01-14T13:00Z"));
+    assert!(image(&deck, "k").contains("LONDON TODAY ↑25°C ↓10°C Cloud RAIN 10%"));
     deck.finish().unwrap();
 }
 
@@ -420,9 +563,9 @@ fn a_day_with_a_clock_change_keeps_its_last_hour() {
     });
     let (mut deck, _shared) = controlled(demo("2026-11-01T12:00Z", forecast));
     deck.appear("today", "forecast", json!({}));
-    assert!(image(&deck, "today").contains("LON TODAY ↑10°C ↓-3°C"));
+    assert!(image(&deck, "today").contains("LONDON TODAY ↑10°C ↓-3°C"));
     deck.appear("monday", "forecast", json!({"day":"1"}));
-    assert!(image(&deck, "monday").contains("LON MON ↑10°C ↓10°C"));
+    assert!(image(&deck, "monday").contains("LONDON MON ↑10°C ↓10°C"));
     deck.finish().unwrap();
 }
 
@@ -460,7 +603,7 @@ fn rain_today_counts_only_the_hours_left() {
     let (mut deck, shared) = controlled(demo("2026-01-14T09:59Z", forecast));
     deck.appear("k", "rain", json!({"layout":"detailed"}));
     assert!(image(&deck, "k").contains("TODAY RAIN 90% AT 09:00"));
-    shared.update(|demo| demo.now = at("2026-01-14T10:00Z"));
+    shared.set(at("2026-01-14T10:00Z"));
     assert!(image(&deck, "k").contains("TODAY RAIN 35% AT 20:00"));
     deck.finish().unwrap();
 }
@@ -473,7 +616,7 @@ fn absent_readings_say_no_data_and_never_zero() {
             ..Default::default()
         }
     });
-    let (mut deck, shared) = controlled(demo("2026-01-14T09:30Z", forecast));
+    let (mut deck, _shared) = controlled(demo("2026-01-14T09:30Z", forecast));
     for id in ALL {
         deck.appear(id, id, json!({"layout":"detailed"}));
         let svg = image(&deck, id);
@@ -481,10 +624,10 @@ fn absent_readings_say_no_data_and_never_zero() {
         assert!(svg.contains("No data"), "{id}");
         assert!(!svg.contains("NaN") && !svg.contains("0%"), "{id}");
     }
-    // A city with no forecast at all looks the same.
-    shared.update(|demo| demo.places.clear());
-    deck.appear("k", "wind", json!({}));
-    assert!(image(&deck, "k").contains("LON NOW KM/H -- No data"));
+    // A city with no forecast at all says so.
+    deck.appear("k", "wind", json!({"location":"city","city":"syd"}));
+    let svg = image(&deck, "k");
+    assert!(svg.contains("SYDNEY ...") || svg.contains("SYDNEY OFFLINE"));
     deck.finish().unwrap();
 }
 
@@ -514,10 +657,10 @@ fn a_gap_hides_one_reading_and_an_unfinished_day_is_not_forecast() {
     assert_eq!(forecast.day(at("2026-01-14T04:30Z"), 2).high, None);
     let (mut deck, _shared) = controlled(demo("2026-01-14T04:30Z", forecast));
     for (id, action, day, shown) in [
-        ("a", "current", "0", "LON -- Cloud"),
-        ("b", "forecast", "0", "LON TODAY ↑10°C ↓10°C"),
-        ("c", "forecast", "2", "LON TODAY ↑10°C ↓10°C"),
-        ("d", "sun", "0", "LON TODAY ↑-- ↓-- No data"),
+        ("a", "current", "0", "LONDON -- Cloud"),
+        ("b", "forecast", "0", "LONDON TODAY ↑10°C ↓10°C"),
+        ("c", "forecast", "2", "LONDON TODAY ↑10°C ↓10°C"),
+        ("d", "sun", "0", "LONDON TODAY ↑-- ↓-- No data"),
     ] {
         deck.appear(id, action, json!({"day":day}));
         assert!(image(&deck, id).contains(shown), "{shown}");
@@ -540,30 +683,36 @@ const QUIET: Duration = Duration::from_millis(200);
 
 #[test]
 fn a_press_previews_tomorrow_or_the_other_unit_and_a_second_press_returns() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     for (id, action, press, normal, pressed) in [
         // Current Weather previews without being told to.
         (
             "a",
             "current",
             "",
-            "LON 12°C Rain",
-            "LON THU ↑11°C ↓5°C Cloud",
+            "LONDON 12°C Rain",
+            "LONDON THU ↑11°C ↓5°C Cloud",
         ),
         (
             "b",
             "wind",
             "preview",
-            "LON NOW KM/H 18",
-            "LON THU ↑11°C ↓5°C Cloud",
+            "LONDON NOW KM/H 18",
+            "LONDON THU ↑11°C ↓5°C Cloud",
         ),
-        ("c", "current", "unit", "LON 12°C Rain", "LON 54°F Rain"),
+        (
+            "c",
+            "current",
+            "unit",
+            "LONDON 12°C Rain",
+            "LONDON 54°F Rain",
+        ),
         (
             "d",
             "forecast",
             "unit",
-            "LON TODAY ↑13°C",
-            "LON TODAY ↑55°F",
+            "LONDON TODAY ↑13°C",
+            "LONDON TODAY ↑55°F",
         ),
     ] {
         deck.appear(id, action, json!({"press":press}));
@@ -579,17 +728,17 @@ fn a_press_previews_tomorrow_or_the_other_unit_and_a_second_press_returns() {
     deck.press("a");
     assert!(image(&deck, "a").contains("THU"));
     deck.change_settings("a", json!({"temperature":"f"}));
-    assert!(image(&deck, "a").contains("LON 54°F Rain"));
+    assert!(image(&deck, "a").contains("LONDON 54°F Rain"));
     deck.finish().unwrap();
 }
 
 #[test]
 fn stepping_visits_every_available_local_day_and_wraps() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     // Thursday already in Longyearbyen, with five days of readings.
     let settings = |day| json!({"location":"city","city":"lyr","press":"cycle","day":day});
     deck.appear("k", "temperature", settings("0"));
-    assert!(image(&deck, "k").contains("LYR NOW TEMP -11°C"));
+    assert!(image(&deck, "k").contains("LONGYEARBY. NOW TEMP -11°C"));
     for shown in [
         "FRI ↑-12°C",
         "SAT ↑-- ↓-- ",
@@ -599,17 +748,17 @@ fn stepping_visits_every_available_local_day_and_wraps() {
     ] {
         deck.press("k");
         assert!(
-            image(&deck, "k").contains(&format!("LYR {shown}")),
+            image(&deck, "k").contains(&format!("LONGYEARBY. {shown}")),
             "{shown}"
         );
     }
     // A forecast key starts from its own day.
     deck.appear("f", "forecast", settings("3"));
-    assert!(image(&deck, "f").contains("LYR SUN"));
+    assert!(image(&deck, "f").contains("LONGYEARBY. SUN"));
     for shown in ["MON", "TODAY", "FRI", "SAT", "SUN"] {
         deck.press("f");
         assert!(
-            image(&deck, "f").contains(&format!("LYR {shown}")),
+            image(&deck, "f").contains(&format!("LONGYEARBY. {shown}")),
             "{shown}"
         );
     }
@@ -618,29 +767,29 @@ fn stepping_visits_every_available_local_day_and_wraps() {
 
 #[test]
 fn an_unavailable_forecast_day_returns_to_today_without_rewriting_settings() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     deck.appear("cycle", "forecast", json!({"press":"cycle"}));
-    assert!(image(&deck, "cycle").contains("LON TODAY"));
+    assert!(image(&deck, "cycle").contains("LONDON TODAY"));
     for day in ["THU", "FRI", "SAT", "SUN", "MON"] {
         deck.press("cycle");
-        assert!(image(&deck, "cycle").contains(&format!("LON {day}")));
+        assert!(image(&deck, "cycle").contains(&format!("LONDON {day}")));
     }
 
     deck.set_globals(json!({"city":"lyr"}));
-    assert!(image(&deck, "cycle").contains("LYR TODAY ↑-9°C"));
+    assert!(image(&deck, "cycle").contains("LONGYEARBY. TODAY ↑-9°C"));
     deck.press("cycle");
-    assert!(image(&deck, "cycle").contains("LYR FRI ↑-12°C"));
+    assert!(image(&deck, "cycle").contains("LONGYEARBY. FRI ↑-12°C"));
 
     deck.appear("saved", "forecast", json!({"day":"5"}));
-    assert!(image(&deck, "saved").contains("LYR TODAY ↑-9°C"));
+    assert!(image(&deck, "saved").contains("LONGYEARBY. TODAY ↑-9°C"));
     deck.set_globals(json!({"city":"lon"}));
-    assert!(image(&deck, "saved").contains("LON MON ↑7°C"));
+    assert!(image(&deck, "saved").contains("LONDON MON ↑7°C"));
     deck.finish().unwrap();
 }
 
 #[test]
 fn the_forecast_form_offers_days_for_the_effective_city() {
-    let mut deck = Harness::start(plugin());
+    let mut deck = fixtures();
     deck.place("inherited", "forecast", json!({}));
     let days = |deck: &mut Harness, key| {
         deck.choices(key, "day", WAIT)
@@ -669,76 +818,58 @@ fn the_forecast_form_offers_days_for_the_effective_city() {
 }
 
 #[test]
-fn refresh_confirms_failures_flash_and_do_nothing_is_silent() {
-    let (mut deck, shared) = controlled(Demo::default());
-    let mut act = |settings: serde_json::Value| {
-        deck.appear("k", "humidity", settings);
-        image(&deck, "k");
-        while next(&deck, QUIET).is_some() {}
-        deck.press("k");
-        let answer = next(&deck, QUIET);
-        assert_eq!(next(&deck, QUIET), None);
-        deck.disappear("k");
-        answer
-    };
-    assert_eq!(act(json!({})), Some("ok"));
-    assert_eq!(act(json!({"press":"none"})), None);
-    assert_eq!(act(json!({"location":"city","city":"gone"})), Some("alert"));
-    shared.update(|demo| demo.places.clear());
-    assert_eq!(act(json!({})), Some("alert"));
-    assert_eq!(act(json!({"press":"cycle"})), Some("alert"));
-    deck.finish().unwrap();
-}
-
-#[test]
-fn another_view_returns_ten_seconds_after_the_last_press() {
-    let mut deck = Harness::start(plugin());
+fn another_view_returns_some_time_after_the_last_press() {
+    let mut deck = fixtures();
     deck.appear("k", "rain", json!({"press":"cycle"}));
     assert!(image(&deck, "k").contains("TODAY RAIN 80%"));
     deck.press("k");
     assert!(image(&deck, "k").contains("THU RAIN 40%"));
-    assert_eq!(next(&deck, Duration::from_secs(6)), None);
-    // This press starts the ten seconds again.
+    assert_eq!(next(&deck, PREVIEW.mul_f32(0.6)), None);
+    // This press starts the wait again.
     deck.press("k");
     let pressed = Instant::now();
     assert!(image(&deck, "k").contains("FRI RAIN 10%"));
-    assert_eq!(next(&deck, Duration::from_secs(9)), None);
+    assert_eq!(next(&deck, PREVIEW.mul_f32(0.85)), None);
     assert!(image(&deck, "k").contains("TODAY RAIN 80%"));
-    let waited = pressed.elapsed().as_secs_f32();
-    assert!((9.9..11.).contains(&waited), "returned after {waited} s");
+    let waited = pressed.elapsed();
+    let early = PREVIEW - Duration::from_millis(20);
+    assert!(
+        (early..PREVIEW * 2).contains(&waited),
+        "returned after {waited:?}"
+    );
     // Once.
     assert_eq!(next(&deck, QUIET), None);
     deck.finish().unwrap();
 }
 
 #[test]
-fn a_reappeared_key_gets_its_own_ten_second_preview() {
-    let (mut deck, shared) = controlled(Demo::default());
+fn a_reappeared_key_gets_its_own_full_preview() {
+    let (mut deck, shared) = controlled(fixtures::demo().unwrap());
     deck.appear("k", "current", json!({}));
-    assert!(image(&deck, "k").contains("LON 12°C"));
+    assert!(image(&deck, "k").contains("LONDON 12°C"));
     deck.press("k");
-    assert!(image(&deck, "k").contains("LON THU"));
+    assert!(image(&deck, "k").contains("LONDON THU"));
 
     // Stall a redraw just as output backpressure would. The input reader
     // queues the lifecycle events first, then the old timer queues its tick.
-    shared.read(|_| {
+    shared.1.as_ref().unwrap().read(|_| {
         deck.appear("block", "current", json!({}));
         deck.disappear("k");
         deck.appear("k", "current", json!({}));
         deck.press("k");
-        assert_eq!(next(&deck, Duration::from_millis(10_500)), None);
+        assert_eq!(next(&deck, PREVIEW + Duration::from_millis(300)), None);
     });
-    assert!(image(&deck, "k").contains("LON 12°C"));
-    assert!(image(&deck, "k").contains("LON THU"));
+    assert!(image(&deck, "k").contains("LONDON 12°C"));
+    assert!(image(&deck, "k").contains("LONDON THU"));
     assert_eq!(next(&deck, QUIET), None, "old tick closed the new preview");
-    assert_eq!(next(&deck, Duration::from_secs(9)), None);
-    assert!(image(&deck, "k").contains("LON 12°C"));
+    assert_eq!(next(&deck, PREVIEW.mul_f32(0.7)), None);
+    assert!(image(&deck, "k").contains("LONDON 12°C"));
     deck.finish().unwrap();
 }
 
 #[test]
 fn forms_offer_the_documented_defaults() {
-    let deck = Harness::start(plugin());
+    let deck = fixtures();
     for id in ALL {
         let form = serde_json::to_value(deck.form(id).unwrap()).unwrap();
         let fields = form["fields"].as_array().unwrap();
@@ -758,7 +889,24 @@ fn forms_offer_the_documented_defaults() {
             assert_eq!(day["dynamic"], true);
             assert_eq!(day["default"], "0");
         }
-        assert!(form.to_string().contains("synthetic"), "{id}");
+        for credit in [
+            "https://open-meteo.com/",
+            "https://www.geonames.org/",
+            "https://creativecommons.org/licenses/by/4.0/",
+        ] {
+            assert!(form.to_string().contains(credit), "{id}: {credit}");
+        }
+        assert!(!form.to_string().contains("api_key"), "{id}");
     }
+    let form = deck.plugin_form().unwrap();
+    let field = |key: &str| serde_json::to_value(form.field(key).unwrap()).unwrap();
+    assert_eq!(field("access")["default"], "free");
+    assert_eq!(field("api_key")["kind"], "secret");
+    assert_eq!(field("api_key").get("default"), None, "no bundled key");
+    assert_eq!(field("refresh")["default"], 15);
+    assert_eq!(field("refresh")["min"], 10.0);
+    assert!(form.fields.iter().any(|f| f.label.contains("GeoNames")));
     deck.finish().unwrap();
 }
+
+mod live;
