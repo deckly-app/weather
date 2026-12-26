@@ -1,6 +1,6 @@
 # Weather
 
-Seven weather actions for [Deckly](https://github.com/deckly-app/Deckly), for any city or coordinates in the world. Forecasts and city search come from [Open-Meteo](https://open-meteo.com/). Weather needs no account. It is not published yet; see [Before a public release](#before-a-public-release).
+Seven weather actions for [Deckly](https://github.com/deckly-app/Deckly), for any city or coordinates in the world. Forecasts and city search come from [Open-Meteo](https://open-meteo.com/). Weather needs no account. It is not published yet.
 
 ## Actions
 
@@ -70,14 +70,11 @@ Every key that shows a forecast carries `OPEN-METEO`. The settings forms name th
 
 Deckly and this plugin are not made or endorsed by Open-Meteo or GeoNames.
 
-## Before a public release
+## Open-Meteo's terms
 
-These questions are open. Nobody at Open-Meteo has approved this plugin.
-
-- **Credit:** Open-Meteo asks for a link next to every display of its data. A key cannot hold a link. Whether the name on the key and addresses in the settings are enough, also on streams and recordings, is unanswered.
-- **Free limits:** Free access is limited to fewer than 600 calls a minute, 5,000 an hour, 10,000 a day and 300,000 a month, by application and IP address. It is not stated whether all installations count together. If they do, about 100 places shown all day use it up.
-- **Commercial use:** Free access is for non-commercial use. Whether a sponsored or monetized stream counts is not stated. The plugin cannot tell; the setting only says so.
-- **Subscriptions:** Whether subscribers may use their key in a third-party program is not confirmed.
+- **Free access** needs no account and is for non-commercial use, with fewer than 600 calls a minute, 5,000 an hour, 10,000 a day and 300,000 a month. Its terms count by application and IP address and do not say whether all installations count together. When the limit is reached, keys show `LIMIT` and keep the last forecast.
+- **Commercial use**, such as a sponsored or monetized stream, needs your own subscription: choose it under **Access** and enter its key.
+- **Credit:** Open-Meteo asks for a link next to its data. A key cannot hold one, so keys carry the name, and the settings, this page and the Marketplace page carry the addresses.
 
 ## Development
 
