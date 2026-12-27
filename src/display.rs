@@ -1,17 +1,29 @@
+//! Draws the keys: transparent, so that the wallpaper stays visible, and
+//! with lettering as outlines, so that they look the same on every system.
+
 use super::Image;
+use ab_glyph::{Font, FontRef, OutlineCurve, Point};
+use std::fmt::Write;
 
 /// What a key says, before a layout decides how much of it fits.
 #[derive(Default)]
 pub struct Face {
-    /// The place, on every face.
     pub label: String,
-    /// The time a value covers and what it measures; both empty on the plain
-    /// Current Weather face.
+    /// The key has a place of its own, so its first line names it.
+    pub own_place: bool,
+    /// The day of the values, or the time they cover.
     pub period: String,
+    /// The first line says the period: it is not what the action always has.
+    pub dated: bool,
+    /// What the value measures, for keys whose icon is not the weather.
     pub kind: &'static str,
     pub value: String,
     /// The second of two equal values: the low under a high.
     pub second: String,
+    /// The two values are clock times, too wide to stand side by side.
+    pub stacked: bool,
+    /// Small letters beside the value.
+    pub unit: &'static str,
     /// Said in the title for the icon.
     pub meaning: &'static str,
     pub icon: &'static str,
@@ -20,8 +32,6 @@ pub struct Face {
     pub error: bool,
     /// How old the readings are, when they may no longer be current.
     pub age: Option<String>,
-    /// Names the provider; on every face with its readings.
-    pub credit: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -42,165 +52,220 @@ pub fn hex(text: &str) -> Option<Rgb> {
     Some((r, g, b))
 }
 
-// Single-stroke lettering on a 4 × 6 grid: no system fonts or SVG text support needed.
-fn glyph(c: char) -> &'static str {
-    match c {
-        '-' => "M0 3H4",
-        '/' => "M0 6L4 0",
-        '0' | 'O' => "M0 2Q0 0 2 0T4 2V4Q4 6 2 6T0 4Z",
-        '1' => "M0 2L2 0V6M0 6H4",
-        '2' => "M0 1Q1 0 2 0Q4 0 4 2L0 6H4",
-        '3' => "M0 0H4L2 2.5Q4 2.5 4 4Q4 7 0 5.5",
-        '4' => "M3 6V0L0 4H4",
-        '5' => "M4 0H0V3Q4 2 4 4.5Q4 7 0 5.5",
-        '6' => "M4 .5Q0 -1 0 4Q0 6 2 6T4 4Q4 2 0 3",
-        '7' => "M0 0H4L1 6",
-        '8' => "M2 3Q0 3 0 1.5T2 0T4 1.5T2 3Q0 3 0 4.5T2 6T4 4.5T2 3",
-        '9' => "M0 5.5Q4 7 4 2Q4 0 2 0T0 2Q0 4 4 3",
-        ':' => "M2 1.4V1.6M2 4.4V4.6",
-        '%' => "M4 0L0 6M0 1A1 1 0 1 0 2 1A1 1 0 1 0 0 1M2 5A1 1 0 1 0 4 5A1 1 0 1 0 2 5",
-        '↑' => "M2 6V0M0 2.2L2 0 4 2.2",
-        '↓' => "M2 0V6M0 3.8L2 6 4 3.8",
-        'A' => "M0 6L2 0 4 6M.8 4H3.2",
-        'B' => "M0 0V6H2Q4 6 4 4.5T2 3H0M0 0H2Q3.6 0 3.6 1.5T2 3",
-        'C' => "M4 .5Q0 -1 0 3T4 5.5",
-        'D' => "M0 0H1Q4 0 4 3T1 6H0Z",
-        'E' => "M4 0H0V6H4M0 3H3",
-        'F' => "M4 0H0V6M0 3H3",
-        'G' => "M4 .5Q0 -1 0 3T4 5.5V3H2.4",
-        'H' => "M0 0V6M0 3H4M4 0V6",
-        'I' => "M2 0V6M1 0H3M1 6H3",
-        'K' => "M0 0V6M4 0L0 3 4 6",
-        'L' => "M0 0V6H4",
-        'M' => "M0 6V0L2 3 4 0V6",
-        'N' => "M0 6V0L4 6V0",
-        'J' => "M4 0V4Q4 6 2 6T0 4",
-        'P' => "M0 6V0H2Q4 0 4 1.5T2 3H0",
-        'Q' => "M0 2Q0 0 2 0T4 2V4Q4 6 2 6T0 4ZM2.6 4.4L4 6",
-        'R' => "M0 6V0H2Q4 0 4 1.5T2 3H0M2 3L4 6",
-        'S' => "M4 .5Q0 -1 0 1.5C0 3.5 4 2.5 4 4.5Q4 7 0 5.5",
-        'T' => "M0 0H4M2 0V6",
-        'U' => "M0 0V4Q0 6 2 6T4 4V0",
-        'V' => "M0 0L2 6 4 0",
-        'W' => "M0 0L1 6 2 2 3 6 4 0",
-        'X' => "M0 0L4 6M4 0L0 6",
-        'Y' => "M0 0L2 3 4 0M2 3V6",
-        'Z' => "M0 0H4L0 6H4",
-        '.' => "M2 5.9V6",
-        '\'' => "M2 0V1.4",
-        '°' => "M0 1A1 1 0 1 0 2 1A1 1 0 1 0 0 1",
-        _ => "",
+fn font() -> Option<FontRef<'static>> {
+    FontRef::try_from_slice(include_bytes!("font.ttf")).ok()
+}
+
+/// Whether a key can write this letter.
+pub fn has_letter(c: char) -> bool {
+    font().is_some_and(|font| font.glyph_id(c).0 != 0)
+}
+
+/// The height of capitals and digits, as a part of the font size.
+const CAPITALS: f32 = 0.71;
+/// The width a line may take of the 72 units of a key.
+const ROOM: f32 = 65.;
+/// Names shrink to this and are cut after it.
+const SMALLEST: f32 = 8.5;
+
+const LIGHT_EDGE: &str = "#ffffff";
+const DARK_EDGE: &str = "#10131c";
+
+/// Outlines of a line of bold letters, and their width, in font units.
+/// Characters the font lacks are left out, except the arrows drawn here.
+fn outlines(font: &FontRef, text: &str) -> (String, f32) {
+    let mut path = String::new();
+    let mut x = 0.0;
+    for c in text.chars() {
+        // Writing to a String cannot fail.
+        if let '↑' | '↓' = c {
+            let (tip, down) = if c == '↑' { (-700, 1) } else { (0, -1) };
+            let (wing, shaft) = (270 * down, 430 * down);
+            let _ = write!(
+                path,
+                "M{} {tip}l210 {wing}h-140v{shaft}h-140v{}h-140Z",
+                x + 260.,
+                -shaft
+            );
+            x += 560.;
+            continue;
+        }
+        let id = font.glyph_id(c);
+        if id.0 == 0 {
+            continue;
+        }
+        let at = |p: Point| format!("{:.0} {:.0}", x + p.x, -p.y);
+        let mut pen = None;
+        for curve in font.outline(id).map(|o| o.curves).unwrap_or_default() {
+            let (from, to, step) = match curve {
+                OutlineCurve::Line(a, b) => (a, b, format!("L{}", at(b))),
+                OutlineCurve::Quad(a, b, c) => (a, c, format!("Q{} {}", at(b), at(c))),
+                OutlineCurve::Cubic(a, b, c, d) => {
+                    (a, d, format!("C{} {} {}", at(b), at(c), at(d)))
+                }
+            };
+            if pen != Some(from) {
+                let _ = write!(path, "M{}", at(from));
+            }
+            path.push_str(&step);
+            pen = Some(to);
+        }
+        x += font.h_advance_unscaled(id);
+    }
+    (path, x)
+}
+
+/// The width of a line at this size.
+fn width(text: &str, size: f32) -> f32 {
+    font().map_or(0., |font| {
+        outlines(&font, text).1 * size / font.units_per_em().unwrap_or(1000.)
+    })
+}
+
+/// Colours that read on what is behind the key.
+struct Pen {
+    ink: &'static str,
+    /// The low under a high, and small letters.
+    soft: &'static str,
+    warn: &'static str,
+    edge: &'static str,
+}
+
+impl Pen {
+    /// Lettering centred on `x`, shrunk when it would be wider than `room`.
+    fn line(&self, text: &str, (x, y): (f32, f32), size: f32, room: f32, color: &str) -> String {
+        let Some(font) = font() else {
+            return String::new();
+        };
+        let units = font.units_per_em().unwrap_or(1000.);
+        let (path, width) = outlines(&font, text);
+        if width <= 0. {
+            return String::new();
+        }
+        let scale = (size / units).min(room / width);
+        let left = x - width * scale / 2.;
+        // A shrunk line stays in the middle of the height it would have had.
+        let y = y - (size - scale * units) * CAPITALS / 2.;
+        let edge = if size > 18. { 2.8 } else { 2.3 } / scale;
+        format!(
+            r##"<path transform="translate({left:.2} {y:.2}) scale({scale:.5})" d="{path}" fill="{color}" stroke="{}" stroke-opacity=".8" stroke-width="{edge:.0}" stroke-linejoin="round" paint-order="stroke"/>"##,
+            self.edge
+        )
+    }
+
+    /// A value and its small unit, together in the middle.
+    fn value(&self, face: &Face, (x, y): (f32, f32), size: f32, room: f32) -> String {
+        let color = if face.error { self.warn } else { self.ink };
+        let value = bare(&face.value);
+        if face.unit.is_empty() {
+            return self.line(value, (x, y), size, room, color);
+        }
+        let small = size * 0.45;
+        let (wide, narrow) = (width(value, size), width(face.unit, small) + 2.);
+        let fit = (room / (wide + narrow)).min(1.);
+        let left = x - (wide + narrow) * fit / 2.;
+        let middle = |start: f32, width: f32| (left + (start + width / 2.) * fit, y);
+        self.line(value, middle(0., wide), size * fit, room, color)
+            + &self.line(
+                face.unit,
+                middle(wide + 2., narrow - 2.),
+                small * fit,
+                room,
+                self.ink,
+            )
     }
 }
 
-/// Lettering centred on `x`, shrunk when it would be wider than `room`.
-fn line(text: &str, (x, y): (f32, f32), size: f32, room: f32, color: &str) -> String {
-    if text.is_empty() {
-        return String::new();
+/// `12°` for `12°C`: a large degree says enough, the letter only shrinks it.
+fn bare(value: &str) -> &str {
+    value
+        .strip_suffix("°C")
+        .or_else(|| value.strip_suffix("°F"))
+        .and_then(|digits| value.get(..digits.len() + '°'.len_utf8()))
+        .unwrap_or(value)
+}
+
+/// The first line: the place, the day, or what is measured. The icon says the
+/// rest.
+fn caption(face: &Face, layout: &str) -> String {
+    let period = if face.dated { face.period.as_str() } else { "" };
+    let place = face.own_place || layout == "detailed" || (face.kind.is_empty() && !face.dated);
+    if !place {
+        return if face.dated { period } else { face.kind }.to_owned();
     }
-    let width = text.chars().count() as f32 * 6.5 - 2.5;
-    let scale = size.min(room / width);
-    let x = x - width * scale / 2.;
-    let mut paths = String::new();
-    for (i, c) in text.chars().enumerate() {
-        if c == ' ' {
-            continue;
-        }
-        let offset = i as f32 * 6.5;
-        let d = glyph(c);
-        paths.push_str(&format!(
-            r#"<path transform="translate({offset})" d="{d}"/>"#
+    let with_period = |label: &str| match period {
+        "" => label.to_owned(),
+        _ => format!("{label} · {period}"),
+    };
+    let whole = with_period(&face.label);
+    if width(&whole, SMALLEST) <= ROOM {
+        return whole;
+    }
+    let mut label = face.label.clone();
+    while label.pop().is_some() {
+        let cut = with_period(&format!(
+            "{}…",
+            label.trim_end_matches([' ', '-', '.', '\''])
         ));
+        if width(&cut, SMALLEST) <= ROOM {
+            return cut;
+        }
     }
-    format!(
-        r#"<g transform="translate({x} {y}) scale({scale})" fill="none" stroke="{color}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">{paths}</g>"#
-    )
+    period.to_owned()
 }
 
 /// Everything except the background, inside the 72 × 72 key.
-fn content(face: &Face, layout: &str, ink: &str, accent: &str, light: bool) -> String {
-    let row = |text: &str, y, size, color| line(text, (36., y), size, 60., color);
+fn content(face: &Face, layout: &str, pen: &Pen) -> String {
     let icon = |x: f32, y: f32, scale: f32| {
-        let icon = face.icon;
-        let icon = format!(r#"<g transform="translate({x} {y}) scale({scale})">{icon}</g>"#);
-        // Pale icons need their dark edge on a light background too.
-        if light {
-            format!(r#"<g filter="url(#dark)">{icon}</g>"#)
+        format!(
+            r#"<g transform="translate({x} {y}) scale({scale})" filter="url(#edge)">{}</g>"#,
+            face.icon
+        )
+    };
+    let middle = |scale: f32| 36. - 16. * scale;
+    let caption = caption(face, layout);
+    let caption = |y: f32, size: f32| pen.line(&caption, (36., y), size, ROOM, pen.ink);
+    // High and low say which is which by order and colour.
+    let plain = |text: &str| bare(text).trim_start_matches(['↑', '↓']).to_owned();
+    let words = |text: &str| {
+        if face.stacked {
+            text.to_owned()
         } else {
-            icon
+            plain(text)
         }
     };
-    let plain = face.period.is_empty();
-    let two = !face.second.is_empty();
-    let caption = format!("{} {}", face.period, face.kind);
-    let caption = caption.trim();
-    // An icon at the left with the period and what is measured beside it.
-    let legend = |y: f32, scale: f32| {
-        let mut parts = icon(7., y, scale);
-        let middle = y + 16. * scale;
-        let beside = |text, y| line(text, (49., y), 1.1, 32., accent);
-        if face.kind.is_empty() {
-            parts += &beside(&face.period, middle - 3.5);
-        } else {
-            parts += &beside(&face.period, middle - 7.8);
-            parts += &beside(face.kind, middle + 1.6);
-        }
-        parts
+    let pair = |x: f32, (first, second): (f32, f32), size: f32, room: f32| {
+        pen.line(&words(&face.value), (x, first), size, room, pen.ink)
+            + &pen.line(&words(&face.second), (x, second), size, room, pen.soft)
     };
-    let header = |y| row(&face.label, y, 1.2, accent);
-    let (value, second, detail) = (&face.value, &face.second, &face.detail);
-    match (layout, plain, two) {
-        ("minimal", true, _) => header(15.) + &row(value, 35., 3.2, ink),
-        ("minimal", _, false) => {
-            header(5.)
-                + &row(value, 21., 3.2, ink)
-                + &row(&face.period, 47., 1.2, accent)
-                + &row(face.kind, 58., 1.2, accent)
+    match (layout, face.second.is_empty()) {
+        ("minimal", true) => caption(17., 11.5) + &pen.value(face, (36., 53.), 32., ROOM),
+        ("minimal", false) => caption(14., 11.) + &pair(36., (38., 62.), 22., ROOM),
+        ("detailed", _) => {
+            let values = if face.second.is_empty() {
+                pen.value(face, (48., 40.), 20., 42.)
+            } else {
+                pair(49., (29., 45.), 14.5, 42.)
+            };
+            let detail = pen.line(&face.detail, (36., 63.), 11., ROOM, pen.soft);
+            caption(12., 10.) + &icon(3., 20., 0.7) + &values + &detail
         }
-        ("minimal", _, true) => {
-            header(5.)
-                + &row(caption, 17., 1.2, accent)
-                + &row(value, 30., 2.2, ink)
-                + &row(second, 50., 2.2, accent)
+        (_, true) => {
+            caption(13., 10.5)
+                + &icon(middle(0.86), 17., 0.86)
+                + &pen.value(face, (36., 64.), 23., ROOM)
         }
-        ("detailed", true, _) => {
-            header(6.)
-                + &icon(26.4, 15., 0.6)
-                + &row(value, 38., 2.1, ink)
-                + &row(detail, 57., 1.35, accent)
+        (_, false) if face.stacked => {
+            caption(12., 10.5) + &icon(middle(0.6), 15., 0.6) + &pair(36., (49., 65.), 14.5, ROOM)
         }
-        ("detailed", _, false) => {
-            header(4.)
-                + &legend(15., 0.55)
-                + &row(value, 37., 2.3, ink)
-                + &row(detail, 57., 1.3, accent)
-        }
-        ("detailed", _, true) => {
-            header(4.)
-                + &legend(12.5, 0.46)
-                + &row(value, 29.5, 1.5, ink)
-                + &row(second, 43., 1.5, accent)
-                + &row(detail, 57., 1.15, accent)
-        }
-        (_, true, _) => header(6.) + &icon(21.6, 15., 0.9) + &row(value, 49., 2.7, ink),
-        (_, _, false) => {
-            header(5.)
-                + &icon(26., 14., 0.62)
-                + &row(value, 37., 2.5, ink)
-                + &row(caption, 58., 1.2, accent)
-        }
-        (_, _, true) => {
-            header(4.)
-                + &legend(12.5, 0.52)
-                + &row(value, 33., 2., ink)
-                + &row(second, 51., 2., accent)
+        (_, false) => {
+            caption(13., 10.5)
+                + &icon(middle(0.8), 17., 0.8)
+                + &pen.line(&plain(&face.value), (20., 62.), 18., 31., pen.ink)
+                + &pen.line(&plain(&face.second), (53., 62.), 18., 31., pen.soft)
         }
     }
 }
-
-/// As large as a permanent line on a 72 × 72 key gets.
-const CREDIT: &str = "OPEN-METEO";
-const DARK: &str = "#0b1826";
 
 pub fn render(face: &Face, layout: &str, background: Background) -> Image {
     // Light lettering with a dark edge reads on any wallpaper; a light
@@ -216,11 +281,20 @@ pub fn render(face: &Face, layout: &str, background: Background) -> Image {
             r##"<linearGradient id="sky" x2="0" y2="1"><stop stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient><rect width="72" height="72" fill="url(#sky)"/>"##
         );
     }
-    let (ink, accent, edge) = match (light, face.error) {
-        (false, false) => ("#ffffff", "#a9eeff", DARK),
-        (false, true) => ("#ffca73", "#a9eeff", DARK),
-        (true, false) => ("#102238", "#1d4663", "#ffffff"),
-        (true, true) => ("#8a3b00", "#1d4663", "#ffffff"),
+    let pen = if light {
+        Pen {
+            ink: "#102238",
+            soft: "#1d5a8c",
+            warn: "#8a3b00",
+            edge: LIGHT_EDGE,
+        }
+    } else {
+        Pen {
+            ink: "#ffffff",
+            soft: "#9fd4ff",
+            warn: "#ffca73",
+            edge: DARK_EDGE,
+        }
     };
     let detail = if layout == "detailed" {
         face.detail.as_str()
@@ -232,44 +306,28 @@ pub fn render(face: &Face, layout: &str, background: Background) -> Image {
         &face.period,
         face.kind,
         &face.value,
+        face.unit,
         &face.second,
         face.meaning,
         detail,
+        face.age.as_deref().unwrap_or_default(),
     ];
     let title: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
-    let mut title = title.join(" ");
-    let mut content = content(face, layout, ink, accent, light);
-    // The credit, and the age above it, take rows of their own at the bottom
-    // and the rest shrinks to make room: nothing is left out for them.
-    if face.credit {
-        let scale = if face.age.is_some() { 0.77 } else { 0.9 };
-        let left = 36. * (1. - scale);
-        content = format!(r#"<g transform="translate({left} 0) scale({scale})">{content}</g>"#);
-        if let Some(age) = &face.age {
-            content += &line(
-                age,
-                (36., 54.),
-                1.,
-                62.,
-                if light { "#8a3b00" } else { "#ffca73" },
-            );
-            title += &format!(" {age}");
-        }
-        content += &line(CREDIT, (36., 63.), 0.85, 64., accent);
-        title += " Open-Meteo";
+    let title = title.join(" ").replace('&', "&amp;").replace('<', "&lt;");
+    let mut content = content(face, layout, &pen);
+    // The age takes a row of its own and the rest shrinks to make room:
+    // nothing is left out for it.
+    if let Some(age) = &face.age {
+        content = format!(r#"<g transform="translate(5.4 0) scale(.85)">{content}</g>"#)
+            + &pen.line(age, (36., 68.), 9.5, ROOM, pen.warn);
     }
-    let filter = |id: &str, color: &str| {
-        format!(
-            r##"<filter id="{id}" filterUnits="userSpaceOnUse" x="0" y="0" width="72" height="72" color-interpolation-filters="sRGB">
-    <feMorphology in="SourceAlpha" operator="dilate" radius="1"/><feGaussianBlur stdDeviation=".35" result="shape"/>
-    <feFlood flood-color="{color}"/><feComposite in2="shape" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>"##
-        )
-    };
-    let filters = filter("edge", edge) + &filter("dark", DARK);
+    // The icons are pale, so their edge is dark on every background.
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 72 72">
-    <title>{title}</title>{fill}{filters}
-    <g filter="url(#edge)">{content}</g></svg>"##
+    <title>{title}</title>{fill}<filter id="edge" x="-.2" y="-.2" width="1.4" height="1.4" color-interpolation-filters="sRGB">
+    <feMorphology in="SourceAlpha" operator="dilate" radius=".9"/><feGaussianBlur stdDeviation=".5" result="shape"/>
+    <feFlood flood-color="{DARK_EDGE}" flood-opacity=".8"/><feComposite in2="shape" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    {content}</svg>"##
     );
     Image::svg(svg.into_bytes())
 }

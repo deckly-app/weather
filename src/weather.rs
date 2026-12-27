@@ -65,8 +65,6 @@ pub const DEFAULT_CITY: &str = KNOWN[0].1;
 
 /// Letters that fit in a choice's value beside the coordinates.
 const MAX_NAME_BYTES: usize = 200;
-/// What the 60 pixels of a key's first line can still show.
-const MAX_LABEL: usize = 11;
 
 impl Place {
     pub fn new(location: Location, name: &str) -> Self {
@@ -100,59 +98,16 @@ impl Place {
         Some(Self::new(location, parts.next().unwrap_or_default()))
     }
 
-    /// Capitals for the key's own lettering: the name without region and
-    /// country, or the coordinates when it has no Latin letters.
+    /// The name without region and country, or the coordinates when a key
+    /// cannot write it.
     pub fn label(&self) -> String {
-        let town = self.name.split(',').next().unwrap_or_default();
-        let folded: String = town.chars().flat_map(fold).collect();
-        let mut words = folded.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !words.bytes().any(|b| b.is_ascii_alphanumeric()) {
-            let (latitude, longitude) = self.location.degrees();
-            return format!("{latitude:.1} {longitude:.1}");
+        let town = self.name.split(',').next().unwrap_or_default().trim();
+        if town.chars().any(char::is_alphabetic) && town.chars().all(crate::display::has_letter) {
+            return town.to_owned();
         }
-        if words.len() > MAX_LABEL {
-            // Only ASCII is left.
-            words.truncate(MAX_LABEL - 1);
-            words = format!("{}.", words.trim_end_matches([' ', '-', '.', '\'']));
-        }
-        words
+        let (latitude, longitude) = self.location.degrees();
+        format!("{latitude:.1} {longitude:.1}")
     }
-}
-
-/// A letter as the key's lettering has it; nothing for one it lacks.
-fn fold(c: char) -> impl Iterator<Item = char> {
-    let c = c.to_uppercase().next().unwrap_or(c);
-    let plain = match c {
-        'A'..='Z' | '0'..='9' | ' ' | '-' | '.' | '\'' => {
-            return [Some(c), None].into_iter().flatten();
-        }
-        '’' | 'ʻ' | '‘' => "'",
-        'À'..='Å' | 'Ā' | 'Ă' | 'Ą' | 'Ǎ' | 'Ạ'..='Ặ' => "A",
-        'Æ' => "AE",
-        'Ç' | 'Ć' | 'Ĉ' | 'Ċ' | 'Č' => "C",
-        'Ð' | 'Ď' | 'Đ' => "D",
-        'È'..='Ë' | 'Ē' | 'Ĕ' | 'Ė' | 'Ę' | 'Ě' | 'Ə' | 'Ẹ'..='Ệ' => "E",
-        'Ĝ' | 'Ğ' | 'Ġ' | 'Ģ' => "G",
-        'Ĥ' | 'Ħ' | 'Ḥ' | 'Ḩ' => "H",
-        'Ì'..='Ï' | 'Ĩ' | 'Ī' | 'Ĭ' | 'Į' | 'İ' | 'Ỉ' | 'Ị' => "I",
-        'Ĵ' => "J",
-        'Ķ' | 'Ḵ' => "K",
-        'Ĺ' | 'Ļ' | 'Ľ' | 'Ŀ' | 'Ł' => "L",
-        'Ñ' | 'Ń' | 'Ņ' | 'Ň' => "N",
-        'Ò'..='Ö' | 'Ø' | 'Ō' | 'Ŏ' | 'Ő' | 'Ơ' | 'Ọ'..='Ợ' => "O",
-        'Œ' => "OE",
-        'Ŕ' | 'Ŗ' | 'Ř' => "R",
-        'Ś' | 'Ŝ' | 'Ş' | 'Š' | 'Ș' | 'Ṣ' => "S",
-        'Þ' => "TH",
-        'Ţ' | 'Ť' | 'Ŧ' | 'Ț' | 'Ṭ' => "T",
-        'Ù'..='Ü' | 'Ũ' | 'Ū' | 'Ŭ' | 'Ů' | 'Ű' | 'Ų' | 'Ư' | 'Ụ'..='Ự' => "U",
-        'Ŵ' => "W",
-        'Ý' | 'Ŷ' | 'Ÿ' | 'Ỳ'..='Ỹ' => "Y",
-        'Ź' | 'Ż' | 'Ž' | 'Ẓ' => "Z",
-        _ => "",
-    };
-    let mut letters = plain.chars();
-    [letters.next(), letters.next()].into_iter().flatten()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

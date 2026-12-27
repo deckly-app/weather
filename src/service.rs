@@ -18,8 +18,10 @@ use std::time::Duration;
 
 /// Two answers at a time, so that one slow place does not hold up the rest.
 const MAX_IN_FLIGHT: usize = 2;
-/// Requests of any kind in a minute. The provider allows 600.
+/// Requests in a minute after which forecasts wait. The provider allows 600.
 const MAX_PER_MINUTE: usize = 20;
+/// And after which searches do: someone typing should not have to.
+const MAX_WITH_SEARCHES: usize = 60;
 /// The least time between two requests for one place, whoever asks.
 const MANUAL: SignedDuration = SignedDuration::from_mins(1);
 /// The longest wait a provider can impose: its limits reset daily.
@@ -88,20 +90,30 @@ pub struct Limiter {
 impl Limiter {
     /// When the next request may go; `None` is now.
     fn ready(&mut self, now: Timestamp) -> Option<Timestamp> {
+        self.ready_below(MAX_PER_MINUTE, now)
+    }
+
+    fn ready_below(&mut self, most: usize, now: Timestamp) -> Option<Timestamp> {
         if let Some(pause) = self.pause.filter(|p| p.active(now)) {
             return Some(pause.until);
         }
         let minute = SignedDuration::from_mins(1);
         self.recent
             .retain(|at| *at <= now && now.duration_since(*at) < minute);
-        if self.recent.len() < MAX_PER_MINUTE {
-            return None;
-        }
-        self.recent.first().map(|at| *at + minute)
+        let over = self.recent.len().checked_sub(most)?;
+        self.recent.get(over).map(|at| *at + minute)
     }
 
     pub fn take(&mut self, now: Timestamp) -> bool {
-        let free = self.ready(now).is_none();
+        self.take_below(MAX_PER_MINUTE, now)
+    }
+
+    pub fn take_search(&mut self, now: Timestamp) -> bool {
+        self.take_below(MAX_WITH_SEARCHES, now)
+    }
+
+    fn take_below(&mut self, most: usize, now: Timestamp) -> bool {
+        let free = self.ready_below(most, now).is_none();
         if free {
             self.recent.push(now);
         }

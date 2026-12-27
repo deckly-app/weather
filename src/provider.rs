@@ -9,7 +9,10 @@ use serde::Deserialize;
 pub const MAX_FORECAST: usize = 64 * 1024;
 /// Eight days of hours, with room for a clock change.
 const MAX_HOURS: usize = 24 * 8 + 2;
-const MAX_RESULTS: usize = 20;
+/// The results a form lists.
+pub const RESULTS: usize = 20;
+/// The most the provider gives.
+pub const MAX_RESULTS: usize = 100;
 
 /// Eight variables over eight days: one billable call (up to ten variables
 /// and two weeks). The eighth day completes the last hour of the seventh and
@@ -30,10 +33,12 @@ pub fn forecast_query(location: Location) -> [(&'static str, String); 7] {
     ]
 }
 
-pub fn search_query(name: &str) -> [(&'static str, String); 4] {
+/// Up to `count` places; a shortened name needs more, to find the right one
+/// among its namesakes.
+pub fn search_query(name: &str, count: usize) -> [(&'static str, String); 4] {
     [
         ("name", name.to_owned()),
-        ("count", MAX_RESULTS.to_string()),
+        ("count", count.to_string()),
         ("language", "en".into()),
         ("format", "json".into()),
     ]

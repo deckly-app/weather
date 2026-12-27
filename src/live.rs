@@ -67,16 +67,16 @@ impl Live {
         let age = self.now().duration_since(reading.fetched);
         if age < -SKEW {
             // The clock moved back; the true age is unknown.
-            return Some("OLD".into());
+            return Some("old".into());
         }
         if !reading.saved && age < self.interval + GRACE {
             return None;
         }
         let minutes = age.as_mins().max(1);
         Some(match minutes {
-            0..60 => format!("{minutes}M OLD"),
-            60..1440 => format!("{}H OLD", minutes / 60),
-            _ => format!("{}D OLD", minutes / 1440),
+            0..60 => format!("{minutes} min old"),
+            60..1440 => format!("{} h old", minutes / 60),
+            _ => format!("{} d old", minutes / 1440),
         })
     }
 
