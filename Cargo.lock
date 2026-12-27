@@ -132,8 +132,9 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deckly-plugin-protocol"
-version = "0.0.1"
-source = "git+https://github.com/deckly-app/Deckly?rev=d6739d26c073c5545a3f23cef9c6b91f2e563efe#d6739d26c073c5545a3f23cef9c6b91f2e563efe"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c0a15b508f177d6e9ea2a7e21c1b16b7c7ff0472c9fedc3927e4866cc12ae89"
 dependencies = [
  "serde",
  "serde_json",
@@ -141,8 +142,9 @@ dependencies = [
 
 [[package]]
 name = "deckly-sdk"
-version = "0.0.2"
-source = "git+https://github.com/deckly-app/Deckly?rev=d6739d26c073c5545a3f23cef9c6b91f2e563efe#d6739d26c073c5545a3f23cef9c6b91f2e563efe"
+version = "0.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc48586741953293b652599a4d00cfc42cd300e02b8b0b6c5b568487aa885e9d"
 dependencies = [
  "deckly-plugin-protocol",
  "serde",
