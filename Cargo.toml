@@ -9,7 +9,9 @@ publish = false
 
 [dependencies]
 ab_glyph = "0.2"
-deckly-sdk = "0.0.2"
+# The search field is not in a published SDK yet. Go back to a version from
+# crates.io once it is.
+deckly-sdk = { git = "https://github.com/deckly-app/Deckly", rev = "d6739d26c073c5545a3f23cef9c6b91f2e563efe" }
 dirs = "7"
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }
@@ -24,9 +26,3 @@ resvg = { version = "0.49", default-features = false }
 # Standard output belongs to Deckly: a println! breaks the plugin. Log with
 # eprintln!, which Deckly keeps in the plugin's log.
 print_stdout = "deny"
-
-# The search field is not in a published SDK yet. Remove this and raise the
-# version above once it is.
-[patch.crates-io]
-deckly-sdk = { path = "../Deckly-marketplace-integration/crates/deckly-sdk" }
-deckly-plugin-protocol = { path = "../Deckly-marketplace-integration/crates/deckly-plugin-protocol" }

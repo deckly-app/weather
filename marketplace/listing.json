@@ -11,7 +11,7 @@
       { "target": "aarch64-apple-darwin" }
     ]
   }],
-  "changelog": "First release.",
+  "changelog": "Type a city and pick it from the results, with no refresh button. Simpler settings, new icons and larger numbers on the keys, and your wallpaper stays visible behind them.",
   "access": [
     { "what": "Network: api.open-meteo.com, geocoding-api.open-meteo.com", "why": "Loads the forecasts for the places on your keys and finds cities by name." },
     { "what": "Network: customer-api.open-meteo.com, customer-geocoding-api.open-meteo.com", "why": "The same, only when you enter the key of your own Open-Meteo subscription." },
