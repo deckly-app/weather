@@ -22,7 +22,7 @@ use http::{Access, ApiKey, Http};
 use live::Live;
 use search::Finder;
 use service::{Event, Limiter, Service, Setup};
-use weather::{Condition, DAYS, DEFAULT_CITY, Place};
+use weather::{Condition, DAYS, Place};
 
 /// One type for every key and for the plugin's defaults. An empty field was
 /// never set.
@@ -179,12 +179,14 @@ fn coordinates_form(form: &mut Form) {
         .placeholder("51.5, -0.1");
 }
 
+/// No city to start from: only the user knows which one is theirs. Deckly asks
+/// for the plugin's own until it is set.
 fn city_form(form: &mut Form) {
     form.search("city", "City")
         .visible_when("location", "city")
         .length(2..=80)
-        .placeholder("Type a city")
-        .default(DEFAULT_CITY);
+        .placeholder("Type a city, like Vilnius")
+        .required();
 }
 
 /// A choice between two units; on a key also the plugin's default. Shown only
@@ -198,7 +200,7 @@ fn unit_form(
 ) {
     let mut choice = form.choice(key, label);
     if local {
-        choice = choice.option("inherit", "As in the plugin's settings");
+        choice = choice.shared("inherit", &[key]);
     }
     if let Some((field, value)) = when {
         choice = choice.visible_when(field, value);
@@ -228,7 +230,7 @@ fn default_form(form: &mut Form) {
 fn key_form(form: &mut Form, spec: &Spec) {
     form.note(spec.about);
     form.choice("location", "Place")
-        .option("inherit", "As in the plugin's settings")
+        .shared("inherit", &["city", "coordinates"])
         .option("city", "Another city")
         .option("point", "Coordinates")
         .default("inherit");
@@ -317,11 +319,12 @@ fn choices(field: &str, s: &Settings) -> Result<Vec<Choice>, String> {
     if field != "city" {
         return Err("Unknown field".into());
     }
+    if s.city.is_empty() {
+        return Ok(Vec::new());
+    }
     let place = Place::from_value(&s.city).ok_or("Type a city.")?;
     // The value as saved, so that the form finds it.
-    let value = Some(&s.city).filter(|city| !city.is_empty());
-    let value = value.unwrap_or(&place.value()).clone();
-    Ok(vec![Choice::new(value, place.name)])
+    Ok(vec![Choice::new(s.city.clone(), place.name)])
 }
 
 fn search(field: &str, query: &str, globals: &Globals) -> Result<Vec<Choice>, String> {
@@ -340,7 +343,7 @@ fn search(field: &str, query: &str, globals: &Globals) -> Result<Vec<Choice>, St
 fn day_choices(local: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
     let place = effective(local, &globals.get())
         .place
-        .ok_or("Check the city or coordinates.")?;
+        .ok_or("Choose a city, or check the coordinates.")?;
     // Before the first answer: what the provider offers everywhere.
     let days = match forms()?.live.read(|live| live.days(place.location)) {
         0 => DAYS,

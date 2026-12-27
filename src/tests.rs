@@ -242,7 +242,7 @@ fn compare_device_size_layouts() {
 #[test]
 fn detailed_rounds_temperature_and_wind_with_independent_unit_choices() {
     let mut deck = fixtures();
-    deck.set_globals(json!({"temperature":"f","wind":"mph"}));
+    deck.set_globals(json!({"city":"lon","temperature":"f","wind":"mph"}));
     deck.appear("k", "current", json!({"layout":"detailed"}));
     assert!(image(&deck, "k").contains("London 54°F Rain 11 mph"));
     deck.change_settings("k", json!({"layout":"detailed","wind":"kmh"}));
@@ -469,10 +469,11 @@ fn start(setup: Setup) -> (Harness, Forms, Receiver<()>) {
     (deck, forms, passes)
 }
 
-/// A deck with these forecasts, just fetched, and no network.
+/// A deck with these forecasts, just fetched, no network, and London as the
+/// city of the plugin.
 fn controlled(demo: Demo) -> (Harness, Time) {
     let mut time = Time::new(demo.now);
-    let (deck, forms, _) = start(Setup {
+    let (mut deck, forms, _) = start(Setup {
         transport: Arc::new(NoNetwork),
         clock: time.clock(),
         cache: None,
@@ -489,6 +490,7 @@ fn controlled(demo: Demo) -> (Harness, Time) {
         }
     });
     time.1 = Some(forms.live);
+    deck.set_globals(json!({"city":"lon"}));
     (deck, time)
 }
 
@@ -874,6 +876,8 @@ fn forms_offer_the_documented_defaults() {
     }
     let form = deck.plugin_form().unwrap();
     let field = |key: &str| serde_json::to_value(form.field(key).unwrap()).unwrap();
+    assert_eq!(field("city")["required"], true);
+    assert_eq!(field("city").get("default"), None, "nobody's city");
     assert_eq!(field("access")["default"], "free");
     assert_eq!(field("api_key")["kind"], "secret");
     assert_eq!(field("api_key").get("default"), None, "no bundled key");

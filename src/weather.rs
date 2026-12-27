@@ -61,7 +61,6 @@ const KNOWN: [(&str, &str); 4] = [
         "78.22,15.65,Longyearbyen, Svalbard, Svalbard and Jan Mayen",
     ),
 ];
-pub const DEFAULT_CITY: &str = KNOWN[0].1;
 
 /// Letters that fit in a choice's value beside the coordinates.
 const MAX_NAME_BYTES: usize = 200;
@@ -88,7 +87,6 @@ impl Place {
         let known = KNOWN.iter().find(|(id, _)| *id == value);
         let value = match known {
             Some((_, value)) => value,
-            None if value.is_empty() => DEFAULT_CITY,
             None => value,
         };
         let mut parts = value.splitn(3, ',');

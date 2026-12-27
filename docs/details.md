@@ -22,7 +22,7 @@ Everything is a forecast by weather models, also the values for now: they are fo
 
 ## Settings
 
-**Plugins → Weather → Settings** holds the defaults: city, temperature (°C or °F), wind speed (km/h or mph), clock (24 or 12 hours), access to Open-Meteo and the refresh interval. A new key uses London, England, Celsius, km/h and 24 hours unless you change them. A key follows them, or has its own place under **Place** and its own units under **Units**. The first line of a key says its city when it has its own, or always in the **Detailed** layout.
+**Plugins → Weather → Settings** holds the defaults: city, temperature (°C or °F), wind speed (km/h or mph), clock (24 or 12 hours), access to Open-Meteo and the refresh interval. Set the city first: until then the keys show `No city`. The rest starts with Celsius, km/h and 24 hours. A key follows them, or has its own place under **Place** and its own units under **Units**. The first line of a key says its city when it has its own, or always in the **Detailed** layout.
 
 - **City:** Type a name, with its region or country if you like: `London Ontario`. Pick a result with the mouse, or with the arrow keys and Enter. Leaving the field without picking keeps the city.
 - **Advanced → Place → Coordinates:** Enter signed decimal latitude and longitude separated by a comma, e.g. `-33.9, 151.2`. They are rounded to two decimals, about a kilometre. Deckly stores these inputs as ordinary settings, not secrets.
@@ -46,7 +46,7 @@ A key without a forecast says why:
 | `Limit` | Open-Meteo's request limit is reached; all requests wait as long as it asks |
 | `API key` | The key is missing or refused. Shown even when there is an older forecast; the plugin never switches to free access by itself |
 | `No data` | Open-Meteo has a problem or gave no usable answer; next try within an hour |
-| `No city` | Check the city or coordinates |
+| `No city` | Set your city in the plugin's settings, or check the coordinates |
 
 ## Requests and privacy
 

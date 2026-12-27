@@ -710,6 +710,27 @@ fn words_the_provider_does_not_know_do_not_hide_a_city() {
     run.deck.finish().unwrap();
 }
 
+/// London was once shown to everybody who had not chosen a city.
+#[test]
+fn without_a_city_nothing_is_shown_or_requested() {
+    let net = Net::default();
+    let mut run = Run::new(net.clone(), at(NOW), None);
+    run.deck.appear("k", "current", json!({}));
+    run.shows("k", "No city");
+    run.deck
+        .appear("own", "current", json!({"location":"city","city":""}));
+    run.shows("own", "No city");
+    run.minutes(60);
+    assert_eq!(net.calls(), 0);
+    run.deck
+        .set_globals(json!({"city":"7,5,Testville, Testland"}));
+    run.shows("k", "Testville");
+    run.settle();
+    assert_eq!(net.calls(), 1);
+    run.shows("own", "No city");
+    run.deck.finish().unwrap();
+}
+
 #[test]
 fn forms_list_cities_and_days() {
     // The only test that uses the plugin's one global.
@@ -717,9 +738,11 @@ fn forms_list_cities_and_days() {
     let mut run = Run::new(net.clone(), at(NOW), None);
     *FORMS.lock().unwrap() = Some(run.forms.clone());
     // The saved city takes no request.
+    assert!(run.deck.plugin_choices("city", WAIT).unwrap().is_empty());
+    run.deck.set_globals(json!({"city":"lon"}));
     let saved = run.deck.plugin_choices("city", WAIT).unwrap();
     assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0].value, DEFAULT_CITY);
+    assert_eq!(saved[0].label, "London, England, United Kingdom");
     let chosen = json!({"location":"city","city":"7,5,Testville, Testland"});
     run.deck.place("k", "forecast", chosen);
     let saved = run.deck.choices("k", "city", WAIT).unwrap();
