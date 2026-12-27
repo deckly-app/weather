@@ -4,9 +4,11 @@ Temperature, forecast, rain, wind, humidity, sunrise and sunset on your keys, fo
 
 ![A deck with the plugin's keys](marketplace/media/keys.png)
 
+[![Install in Deckly](https://deckly-app.github.io/marketplace/buttons/install-in-deckly.svg)](https://deckly-app.github.io/marketplace/plugins/com.deckly.weather/)
+
 ## Use it
 
-1. Get [Deckly](https://github.com/deckly-app/Deckly), then find **Weather** in its Marketplace.
+1. Press the button above, or find **Weather** in the Marketplace of [Deckly](https://github.com/deckly-app/Deckly).
 2. Drag an action from **Utilities** onto a key.
 3. Set your city under **Plugins → Weather → Settings**. Type it and pick a result.
 
