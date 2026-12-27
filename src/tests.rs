@@ -484,7 +484,6 @@ fn controlled(demo: Demo) -> (Harness, Time) {
             let reading = Reading {
                 forecast,
                 fetched: demo.now,
-                saved: false,
             };
             live.readings.insert(place(id), reading);
         }

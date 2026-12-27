@@ -1,0 +1,19 @@
+{
+  "tagline": "Any place in the world, on your keys",
+  "settings": { "city": "54.69,25.28,Vilnius, Vilnius City Municipality, Lithuania" },
+  "keys": [
+    { "at": [1, 0], "action": "current" },
+    { "at": [2, 0], "action": "forecast" },
+    { "at": [3, 0], "action": "forecast", "settings": { "day": "1" } },
+    { "at": [1, 1], "action": "rain" },
+    { "at": [2, 1], "action": "wind" },
+    { "at": [3, 1], "action": "humidity" },
+    { "at": [1, 2], "action": "sun" },
+    { "at": [2, 2], "action": "current", "settings": { "location": "city", "city": "35.69,139.69,Tokyo, Japan" } },
+    { "at": [3, 2], "action": "current", "settings": { "location": "city", "city": "-33.87,151.21,Sydney, New South Wales, Australia" } }
+  ],
+  "pictures": [
+    { "style": "banner", "file": "media/banner.png" },
+    { "style": "desk", "file": "media/keys.png" }
+  ]
+}

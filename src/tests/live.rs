@@ -439,13 +439,13 @@ fn an_offline_restart_shows_saved_readings_with_their_age() {
     run.shows("new", "8°C");
     run.deck.finish().unwrap();
 
-    // Minutes old: no request is due, but it is not this run's reading.
+    // Minutes old: no request is due, and it is as good as this run's own.
     let calls = net.calls();
     let soon = later + 9.minutes();
     let mut run = Run::new(net.clone(), soon, Some(&folder.file()));
     run.settle();
     run.deck.appear("k", "temperature", point(7));
-    assert!(image(&run.deck, "k").contains("min old"));
+    assert!(!image(&run.deck, "k").contains("old"));
     run.settle();
     assert_eq!(net.calls(), calls);
     run.deck.finish().unwrap();
@@ -750,7 +750,6 @@ fn forms_list_cities_and_days() {
             let reading = Reading {
                 forecast,
                 fetched: demo.now,
-                saved: false,
             };
             live.readings.insert(place(id), reading);
         }

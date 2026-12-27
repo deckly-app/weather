@@ -285,7 +285,6 @@ impl Service {
                 let reading = Reading {
                     forecast,
                     fetched: kept.fetched,
-                    saved: true,
                 };
                 live.readings.entry(kept.location).or_insert(reading);
                 self.kept.insert(kept.location, kept);
@@ -550,7 +549,6 @@ impl Service {
                 let reading = Reading {
                     forecast,
                     fetched: now,
-                    saved: false,
                 };
                 self.live.update(|live| {
                     live.trouble = None;

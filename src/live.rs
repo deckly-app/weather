@@ -24,8 +24,6 @@ pub struct Reading {
     pub forecast: Forecast,
     /// When the provider answered.
     pub fetched: Timestamp,
-    /// Saved by an earlier run; nothing has confirmed it since.
-    pub saved: bool,
 }
 
 pub struct Live {
@@ -69,7 +67,7 @@ impl Live {
             // The clock moved back; the true age is unknown.
             return Some("old".into());
         }
-        if !reading.saved && age < self.interval + GRACE {
+        if age < self.interval + GRACE {
             return None;
         }
         let minutes = age.as_mins().max(1);
