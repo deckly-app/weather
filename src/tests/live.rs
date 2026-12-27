@@ -117,6 +117,8 @@ impl Transport for Net {
         drop(traffic);
         match endpoint {
             Endpoint::Forecast => Ok(answer(now, "UTC", first.parse().unwrap())),
+            Endpoint::Search if first == "Kaunas" => Ok(kaunas()),
+            Endpoint::Search if first.contains("Kaunas") => Ok("{}".into()),
             Endpoint::Search => Ok(towns()),
         }
     }
@@ -130,6 +132,14 @@ fn towns() -> String {
         {"name":"Nowhere","latitude":420.0,"longitude":0.0},
         {"name":"Łódź","latitude":51.77,"longitude":19.47,"country":"Poland"},
     ], "generationtime_ms": 0.2})
+    .to_string()
+}
+
+fn kaunas() -> String {
+    json!({"results": [
+        {"name":"Kaunas","latitude":54.9,"longitude":23.9,"admin1":"Kaunas","country":"Lithuania"},
+        {"name":"Kaonasughu","latitude":-10.6,"longitude":161.9,"country":"Solomon Islands"},
+    ]})
     .to_string()
 }
 
@@ -251,7 +261,7 @@ fn keys_of_one_place_share_one_request_and_one_cycle() {
     run.deck.appear("near", "current", near);
     net.wait_for(1);
     net.hold(None);
-    run.shows("city", "TESTVILLE 7°C");
+    run.shows("city", "Testville 7°C");
     run.shows("near", "7.0 5.0 7°C");
     run.settle();
     assert_eq!(net.calls(), 1);
@@ -317,11 +327,11 @@ fn places_no_visible_key_shows_are_not_requested() {
     let mut run = Run::new(net.clone(), at(NOW), None);
     run.deck.appear("a", "current", point(1));
     run.deck.appear("b", "wind", point(1));
-    run.shows("b", "NOW");
+    run.shows("b", "Now");
     run.settle();
     run.deck.disappear("a");
     run.deck.change_settings("b", point(2));
-    run.shows("b", "2.0 5.0 NOW");
+    run.shows("b", "2.0 5.0 Now");
     run.settle();
     assert_eq!(net.calls(), 2);
     run.minutes(15);
@@ -334,12 +344,12 @@ fn places_no_visible_key_shows_are_not_requested() {
         "current",
         json!({"location":"point","coordinates":"?"}),
     );
-    run.shows("none", "NO LOC");
+    run.shows("none", "No city");
     run.minutes(120);
     assert_eq!(net.calls(), 3);
     // Back again: the old reading is there at once, with its age.
     run.deck.appear("a", "current", point(2));
-    assert!(image(&run.deck, "a").contains("2°C Cloud 2H OLD"));
+    assert!(image(&run.deck, "a").contains("2°C Cloud 2 h old"));
     run.settle();
     assert_eq!(net.calls(), 4);
     run.deck.finish().unwrap();
@@ -351,7 +361,7 @@ fn a_late_reply_cannot_replace_a_newly_selected_city() {
     let mut run = Run::new(net.clone(), at(NOW), None);
     net.hold(Some("1"));
     run.deck.appear("k", "current", point(1));
-    assert!(image(&run.deck, "k").contains("1.0 5.0 ... Loading"));
+    assert!(image(&run.deck, "k").contains("1.0 5.0 … Loading"));
     net.wait_for(1);
     run.deck.change_settings("k", point(2));
     run.shows("k", "2.0 5.0 2°C");
@@ -372,31 +382,31 @@ fn old_readings_say_their_age_and_a_connection_brings_new_ones() {
     let mut run = Run::new(net.clone(), at(NOW), None);
     run.deck.appear("k", "current", point(7));
     let fresh = run.shows("k", "7°C");
-    assert!(!fresh.contains("OLD"));
+    assert!(!fresh.contains("old"));
     run.settle();
     net.fail(Some(Failure::Offline));
     run.minutes(29);
     assert_eq!(next(&run.deck, QUIET), None, "one failure is no news yet");
     run.minutes(1);
-    run.shows("k", "7°C Cloud 30M OLD Open-Meteo");
+    run.shows("k", "7°C Cloud 30 min old");
     let before = net.calls();
     run.minutes(60);
-    run.shows("k", "1H OLD");
+    run.shows("k", "1 h old");
     let tries = net.calls() - before;
     assert!(
         (10..=30).contains(&tries),
         "{tries} tries in an hour offline"
     );
     run.time.pass(3 * 24 * 60);
-    run.shows("k", "7°C Cloud 3D OLD");
+    run.shows("k", "7°C Cloud 3 d old");
     // The forecast ends; nothing is made up after it.
     run.time.pass(6 * 24 * 60);
-    run.shows("k", " -- No data 9D OLD");
+    run.shows("k", " – No data 9 d old");
     run.settle();
     net.fail(None);
     // Nobody presses anything.
     run.minutes(5);
-    run.shows_only("k", "7°C", "OLD");
+    run.shows_only("k", "7°C", "old");
     run.deck.finish().unwrap();
 }
 
@@ -419,23 +429,23 @@ fn an_offline_restart_shows_saved_readings_with_their_age() {
     let mut run = Run::new(net.clone(), later, Some(&folder.file()));
     run.settle();
     run.deck.appear("k", "temperature", point(7));
-    run.shows("k", "NOW TEMP 7°C 2H OLD");
+    run.shows("k", "Now Temperature 7°C 2 h old");
     run.deck.appear("new", "temperature", point(8));
-    run.shows("new", "8.0 5.0 OFFLINE");
+    run.shows("new", "8.0 5.0 Offline");
     run.settle();
     net.fail(None);
     run.minutes(5);
-    run.shows_only("k", "7°C", "OLD");
+    run.shows_only("k", "7°C", "old");
     run.shows("new", "8°C");
     run.deck.finish().unwrap();
 
-    // Minutes old: no request is due, but it is not this run's reading.
+    // Minutes old: no request is due, and it is as good as this run's own.
     let calls = net.calls();
     let soon = later + 9.minutes();
     let mut run = Run::new(net.clone(), soon, Some(&folder.file()));
     run.settle();
     run.deck.appear("k", "temperature", point(7));
-    assert!(image(&run.deck, "k").contains("M OLD"));
+    assert!(!image(&run.deck, "k").contains("old"));
     run.settle();
     assert_eq!(net.calls(), calls);
     run.deck.finish().unwrap();
@@ -468,7 +478,7 @@ fn a_damaged_cache_is_ignored_and_replaced() {
         run.settle();
         run.deck.appear("k", "current", point(7));
         let svg = run.shows("k", "7°C");
-        assert!(!svg.contains("OLD"), "case {i} came from the file");
+        assert!(!svg.contains("old"), "case {i} came from the file");
         run.settle();
         run.deck.finish().unwrap();
         let saved = std::fs::read_to_string(folder.file()).unwrap();
@@ -506,11 +516,11 @@ fn a_request_limit_pauses_everything_for_as_long_as_asked() {
     let hour = SignedDuration::from_hours(1);
     net.fail(Some(Failure::Limited(Some(hour))));
     run.deck.appear("a", "humidity", point(1));
-    run.shows("a", "LIMIT Open-Meteo request limit reached");
+    run.shows("a", "Limit Open-Meteo request limit reached");
     run.settle();
     net.fail(None);
     run.deck.appear("b", "humidity", point(2));
-    run.shows("b", "LIMIT");
+    run.shows("b", "Limit");
     run.time.pass(59);
     run.settle();
     // Neither a press nor a search gets around it.
@@ -550,7 +560,7 @@ fn an_unusable_answer_for_one_place_leaves_the_others_alone() {
     let mut run = Run::new(net.clone(), at(NOW), None);
     net.fail(Some(Failure::Malformed));
     run.deck.appear("bad", "current", point(1));
-    run.shows("bad", "NO DATA");
+    run.shows("bad", "No data");
     run.settle();
     net.fail(None);
     run.deck.appear("good", "current", point(2));
@@ -638,12 +648,12 @@ fn a_clock_set_back_neither_freezes_nor_hides_the_age() {
     run.settle();
     net.fail(Some(Failure::Offline));
     run.time.pass(-3 * 60);
-    run.shows("k", " OLD");
+    run.shows("k", " old");
     run.settle();
     assert_eq!(net.calls(), 2);
     net.fail(None);
     run.minutes(1);
-    run.shows_only("k", "7°C", "OLD");
+    run.shows_only("k", "7°C", "old");
     run.deck.finish().unwrap();
 }
 
@@ -675,9 +685,28 @@ fn search_tells_namesakes_apart_and_the_choice_is_enough_for_a_key() {
     );
     let city = |i: usize| json!({"location":"city","city":found[i].value()});
     run.deck.appear("k", "current", city(1));
-    run.shows("k", "LONDON 43°C");
+    run.shows("k", "London 43°C");
     run.deck.appear("l", "current", city(2));
-    run.shows("l", "LODZ 52°C");
+    run.shows("l", "Łódź 52°C");
+    run.deck.finish().unwrap();
+}
+
+#[test]
+fn words_the_provider_does_not_know_do_not_hide_a_city() {
+    let net = Net::default();
+    let run = Run::new(net.clone(), at(NOW), None);
+    let find = |text: &str| {
+        let found = run.forms.finder.find(text, &Access::Free).unwrap();
+        found.into_iter().map(|p| p.name).collect::<Vec<_>>()
+    };
+    // A country, the start of one, and one word that means nothing.
+    for text in ["Kaunas Lithuania", "Kaunas lith", "Kaunas City, Lithuania"] {
+        assert_eq!(find(text), ["Kaunas, Lithuania"], "{text}");
+    }
+    // Nothing matches the word, so it does not count.
+    assert_eq!(find("Kaunas City").len(), 2);
+    // The four texts, the third without its country, and "Kaunas" once.
+    assert_eq!(net.calls(), 4 + 1 + 1);
     run.deck.finish().unwrap();
 }
 
@@ -687,30 +716,30 @@ fn forms_list_cities_and_days() {
     let net = Net::default();
     let mut run = Run::new(net.clone(), at(NOW), None);
     *FORMS.lock().unwrap() = Some(run.forms.clone());
-    let cities = run.deck.plugin_choices("city", WAIT).unwrap();
-    assert_eq!(cities.len(), 1, "the default, without a request");
-    assert_eq!(cities[0].value, DEFAULT_CITY);
-    run.deck.set_globals(json!({"search":"L"}));
-    assert_eq!(run.deck.plugin_choices("city", WAIT).unwrap(), cities);
-    assert_eq!(net.calls(), 0);
-    run.deck.set_globals(json!({"search":"London"}));
-    let cities = run.deck.plugin_choices("city", WAIT).unwrap();
-    assert_eq!(cities[1].label, "London, Ontario, Canada");
-    let chosen = json!({"search":"London","city":"7,5,Testville, Testland"});
+    // The saved city takes no request.
+    let saved = run.deck.plugin_choices("city", WAIT).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].value, DEFAULT_CITY);
+    let chosen = json!({"location":"city","city":"7,5,Testville, Testland"});
     run.deck.place("k", "forecast", chosen);
-    let cities = run.deck.choices("k", "city", WAIT).unwrap();
-    assert_eq!(cities.last().unwrap().label, "Testville, Testland");
+    let saved = run.deck.choices("k", "city", WAIT).unwrap();
+    assert_eq!(saved[0].value, "7,5,Testville, Testland");
+    assert_eq!(saved[0].label, "Testville, Testland");
+    assert_eq!(net.calls(), 0);
+    let cities = run.deck.plugin_search("city", "London", WAIT).unwrap();
+    assert_eq!(cities[1].label, "London, Ontario, Canada");
+    let cities = run.deck.search("k", "city", "London", WAIT).unwrap();
+    assert_eq!(cities.len(), 3);
     assert_eq!(net.calls(), 1);
     net.fail(Some(Failure::Offline));
-    run.deck.set_globals(json!({"search":"Paris"}));
-    let error = run.deck.plugin_choices("city", WAIT).unwrap_err();
+    let error = run.deck.plugin_search("city", "Paris", WAIT).unwrap_err();
     assert!(error.contains("No connection"), "{error}");
     net.fail(None);
     let days = run.deck.choices("k", "day", WAIT).unwrap();
     assert_eq!(days.len(), 7, "before the first forecast");
-    let missing = json!({"search":"Paris","access":"customer","api_key":" "});
+    let missing = json!({"access":"customer","api_key":" "});
     run.deck.set_globals(missing);
-    let error = run.deck.plugin_choices("city", WAIT).unwrap_err();
+    let error = run.deck.plugin_search("city", "Paris", WAIT).unwrap_err();
     assert!(error.contains("API key"), "{error}");
 
     // The days a forecast has, for the place the key really shows.
@@ -721,7 +750,6 @@ fn forms_list_cities_and_days() {
             let reading = Reading {
                 forecast,
                 fetched: demo.now,
-                saved: false,
             };
             live.readings.insert(place(id), reading);
         }
@@ -739,15 +767,15 @@ fn forms_list_cities_and_days() {
 }
 
 #[test]
-fn labels_fit_the_lettering() {
+fn labels_are_names_the_lettering_has() {
     for (name, label) in [
-        ("São Paulo, Brazil", "SAO PAULO"),
-        ("Kaliningrad", "KALININGRAD"),
-        ("San Francisco, California", "SAN FRANCI."),
-        ("Saint-Louis-du-Ha! Ha!", "SAINT-LOUI."),
-        ("Hawaiʻi", "HAWAI'I"),
+        ("São Paulo, Brazil", "São Paulo"),
+        ("Kaliningrad", "Kaliningrad"),
+        ("San Francisco, California", "San Francisco"),
+        ("Saint-Louis-du-Ha! Ha!", "Saint-Louis-du-Ha! Ha!"),
+        ("Hawaiʻi", "Hawaiʻi"),
         ("東京, Japan", "7.0 -5.0"),
-        ("<b>&\"", "B"),
+        ("<b>&\"", "<b>&\""),
         ("", "7.0 -5.0"),
     ] {
         let place = Place::new(Location::new(7., -5.).unwrap(), name);
@@ -834,11 +862,11 @@ fn polar_days_and_clear_nights_look_different() {
     assert!(matches!(forecast.sun[1].1, Daylight::PolarNight));
     let (mut deck, time) = controlled(demo("2026-01-14T02:00Z", forecast));
     deck.appear("sun", "sun", json!({}));
-    assert!(image(&deck, "sun").contains("TODAY POLAR DAY"));
+    assert!(image(&deck, "sun").contains("Today Sun Polar day"));
     deck.appear("now", "current", json!({}));
-    assert!(image(&deck, "now").contains("LONDON 7°C Sun"));
+    assert!(image(&deck, "now").contains("London 7°C Sun"));
     time.set(at("2026-01-15T12:00Z"));
-    assert!(image(&deck, "now").contains("LONDON 7°C Clear"));
+    assert!(image(&deck, "now").contains("London 7°C Clear"));
     deck.finish().unwrap();
 }
 
@@ -1024,12 +1052,12 @@ fn a_failing_key_is_shown_and_never_becomes_free_access() {
     let account = |key: &str| json!({"access":"customer","api_key":key});
     run.deck.set_globals(account(""));
     run.deck.appear("k", "current", point(7));
-    run.shows("k", "API KEY Enter the Open-Meteo API key");
+    run.shows("k", "API key Enter the Open-Meteo API key");
     run.minutes(60);
     assert!(seen.lock().unwrap().is_empty(), "no key, no request");
 
     run.deck.set_globals(account(SECRET));
-    run.shows("k", "API KEY Check the Open-Meteo API key");
+    run.shows("k", "API key Check the Open-Meteo API key");
     run.minutes(120);
     let sent = seen.lock().unwrap().clone();
     assert!((1..=5).contains(&sent.len()), "{} tries", sent.len());
@@ -1050,7 +1078,7 @@ fn a_failing_key_is_shown_and_never_becomes_free_access() {
 
     // A key that stops working hides even readings that are still there.
     run.deck.set_globals(account("expired"));
-    run.shows("k", "API KEY");
+    run.shows("k", "API key");
     let before = seen.lock().unwrap().len();
     run.deck.set_globals(json!({"access":"free"}));
     run.shows("k", "7°C");
@@ -1084,10 +1112,11 @@ fn the_key_stays_out_of_the_log_and_the_cache() {
         let mut run = Run::new(Http::local(address), at(NOW), Some(Path::new(&file)));
         let account = json!({"access":"customer","api_key":SECRET,"refresh":"often"});
         run.deck.set_globals(account);
-        for (latitude, shown) in [(7, "7°C"), (1, "NO DATA"), (2, "NO DATA"), (3, "API KEY")] {
+        for (latitude, shown) in [(7, "7°C"), (1, "No data"), (2, "No data"), (3, "API key")] {
             run.deck
                 .appear(&latitude.to_string(), "current", point(latitude));
-            run.minutes(8);
+            // Longer than the wait the place before it may have left.
+            run.minutes(20);
             run.shows(&latitude.to_string(), shown);
             run.settle();
         }
@@ -1126,4 +1155,26 @@ fn the_key_stays_out_of_the_log_and_the_cache() {
             .mode();
         assert_eq!(mode & 0o077, 0, "other users can read the places");
     }
+}
+
+/// Asks the real Open-Meteo: `cargo test real_search -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the internet"]
+fn real_search_finds_what_people_type() {
+    let run = Run::new(Http::new(), Timestamp::now(), None);
+    for (text, first) in [
+        ("Vilnius City", "Vilnius"),
+        ("Kaunas Lithuania", "Kaunas"),
+        ("klaipeda", "Klaip"),
+        ("London United Kingdom", "London, England"),
+        ("Springfield Illinois", "Springfield, Illinois"),
+        ("New York City", "New York"),
+        ("Rio de Janeiro", "Rio de Janeiro"),
+    ] {
+        let started = Instant::now();
+        let found = run.forms.finder.find(text, &Access::Free).unwrap();
+        eprintln!("{text}: {:?} in {:?}", found[0].name, started.elapsed());
+        assert!(found[0].name.starts_with(first), "{text}: {found:?}");
+    }
+    run.deck.finish().unwrap();
 }

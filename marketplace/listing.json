@@ -21,9 +21,7 @@
   "support_url": "https://github.com/deckly-app/weather/issues",
   "media": {
     "icon": { "file": "icon.png", "redistributable": true },
-    "screenshots": [
-      { "file": "keys.png", "redistributable": true },
-      { "file": "backgrounds.png", "redistributable": true }
-    ]
+    "banner": { "file": "banner.png", "redistributable": true },
+    "screenshots": [{ "file": "keys.png", "redistributable": true }]
   }
 }

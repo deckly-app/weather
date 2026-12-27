@@ -32,20 +32,20 @@ fn standard_shows_demo_conditions_and_respects_independent_overrides() {
     let mut deck = fixtures();
     deck.set_globals(json!({"city":"syd","temperature":"f"}));
     deck.appear("home", "current", json!({}));
-    assert!(image(&deck, "home").contains("SYDNEY 86°F Sun"));
+    assert!(image(&deck, "home").contains("Sydney 86°F Sun"));
     deck.appear(
         "away",
         "current",
         json!({"location":"city","city":"ond","temperature":"c"}),
     );
-    assert!(image(&deck, "away").contains("LONDON -5°C Snow"));
+    assert!(image(&deck, "away").contains("London -5°C Snow"));
     deck.set_globals(json!({"city":"lon","temperature":"c"}));
-    assert!(image(&deck, "home").contains("LONDON 12°C Rain"));
+    assert!(image(&deck, "home").contains("London 12°C Rain"));
     deck.change_settings(
         "away",
         json!({"location":"city","city":"ond","temperature":"f"}),
     );
-    assert!(image(&deck, "away").contains("LONDON 23°F Snow"));
+    assert!(image(&deck, "away").contains("London 23°F Snow"));
     deck.finish().unwrap();
 }
 
@@ -244,11 +244,11 @@ fn detailed_rounds_temperature_and_wind_with_independent_unit_choices() {
     let mut deck = fixtures();
     deck.set_globals(json!({"temperature":"f","wind":"mph"}));
     deck.appear("k", "current", json!({"layout":"detailed"}));
-    assert!(image(&deck, "k").contains("LONDON 54°F Rain 11 MPH"));
+    assert!(image(&deck, "k").contains("London 54°F Rain 11 mph"));
     deck.change_settings("k", json!({"layout":"detailed","wind":"kmh"}));
-    assert!(image(&deck, "k").contains("LONDON 54°F Rain 18 KM/H"));
+    assert!(image(&deck, "k").contains("London 54°F Rain 18 km/h"));
     deck.change_settings("k", json!({"layout":"detailed","temperature":"c"}));
-    assert!(image(&deck, "k").contains("LONDON 12°C Rain 11 MPH"));
+    assert!(image(&deck, "k").contains("London 12°C Rain 11 mph"));
     deck.finish().unwrap();
 }
 
@@ -329,19 +329,19 @@ fn seven_actions_say_what_they_show_for_the_same_city() {
             .collect::<Vec<_>>()
     );
     for (id, standard, detail) in [
-        ("current", "12°C Rain", "18 KM/H"),
-        ("forecast", "TODAY ↑13°C ↓7°C Rain", "RAIN 85%"),
-        ("temperature", "NOW TEMP 12°C", "↑13 ↓7"),
-        ("rain", "TODAY RAIN 80%", "AT 23:00"),
-        ("wind", "NOW KM/H 18", "FROM SW"),
-        ("humidity", "NOW HUMID 88%", "↑90 ↓78"),
-        ("sun", "TODAY ↑08:00 ↓16:17", "8H 17M"),
+        ("current", "12°C Rain", "18 km/h"),
+        ("forecast", "Today ↑13°C ↓7°C Rain", "Rain 85%"),
+        ("temperature", "Now Temperature 12°C", "↑13° ↓7°"),
+        ("rain", "Today Rain 80%", "at 23:00"),
+        ("wind", "Now Wind 18 km/h", "from SW"),
+        ("humidity", "Now Humidity 88%", "↑90% ↓78%"),
+        ("sun", "Today Sun ↑08:00 ↓16:17", "8 h 17 min"),
     ] {
         deck.appear(id, id, json!({}));
-        let title = format!("<title>LONDON {standard} Open-Meteo</title>");
+        let title = format!("<title>London {standard}</title>");
         assert!(image(&deck, id).contains(&title), "{id}");
         deck.change_settings(id, json!({"layout":"detailed"}));
-        let title = format!("<title>LONDON {standard} {detail} Open-Meteo</title>");
+        let title = format!("<title>London {standard} {detail}</title>");
         assert!(image(&deck, id).contains(&title), "{id} detailed");
     }
     deck.finish().unwrap();
@@ -356,35 +356,40 @@ fn units_clock_and_rain_period_follow_globals_until_a_key_overrides_them() {
             "a",
             "forecast",
             json!({"day":"1"}),
-            "SYDNEY FRI ↑77°F ↓68°F",
+            "Sydney Fri ↑77°F ↓68°F",
         ),
         (
             "b",
             "forecast",
             json!({"temperature":"c"}),
-            "SYDNEY TODAY ↑33°C ↓22°C",
+            "Sydney Today ↑33°C ↓22°C",
         ),
-        ("c", "wind", json!({}), "SYDNEY NOW MPH 7"),
-        ("d", "wind", json!({"wind":"kmh"}), "SYDNEY NOW KM/H 11"),
-        ("e", "sun", json!({}), "SYDNEY TODAY ↑5:59AM ↓8:08PM"),
+        ("c", "wind", json!({}), "Sydney Now Wind 7 mph"),
+        (
+            "d",
+            "wind",
+            json!({"wind":"kmh"}),
+            "Sydney Now Wind 11 km/h",
+        ),
+        ("e", "sun", json!({}), "Sydney Today Sun ↑5:59 AM ↓8:08 PM"),
         (
             "f",
             "sun",
             json!({"clock":"24"}),
-            "SYDNEY TODAY ↑05:59 ↓20:08",
+            "Sydney Today Sun ↑05:59 ↓20:08",
         ),
         (
             "g",
             "sun",
             json!({"location":"city","city":"lon"}),
-            "LONDON TODAY ↑8:00AM ↓4:17PM",
+            "London Today Sun ↑8:00 AM ↓4:17 PM",
         ),
         // 10:30 in Sydney: the hour from 10 to 11.
         (
             "h",
             "rain",
             json!({"period":"hour","layout":"detailed"}),
-            "SYDNEY 1 HR RAIN 2% TO 11AM",
+            "Sydney This hour Rain 2% to 11 AM",
         ),
     ] {
         deck.appear(id, action, settings);
@@ -479,7 +484,6 @@ fn controlled(demo: Demo) -> (Harness, Time) {
             let reading = Reading {
                 forecast,
                 fetched: demo.now,
-                saved: false,
             };
             live.readings.insert(place(id), reading);
         }
@@ -543,12 +547,12 @@ fn today_changes_at_the_citys_midnight() {
     });
     let (mut deck, shared) = controlled(demo("2026-01-14T12:59:59Z", forecast));
     deck.appear("k", "forecast", json!({"layout":"detailed"}));
-    assert!(image(&deck, "k").contains("LONDON TODAY ↑10°C ↓1°C Cloud RAIN 70%"));
+    assert!(image(&deck, "k").contains("London Today ↑10°C ↓1°C Cloud Rain 70%"));
     deck.appear("next", "forecast", json!({"day":"1"}));
-    assert!(image(&deck, "next").contains("LONDON THU ↑25°C ↓10°C"));
+    assert!(image(&deck, "next").contains("London Thu ↑25°C ↓10°C"));
 
     shared.set(at("2026-01-14T13:00Z"));
-    assert!(image(&deck, "k").contains("LONDON TODAY ↑25°C ↓10°C Cloud RAIN 10%"));
+    assert!(image(&deck, "k").contains("London Today ↑25°C ↓10°C Cloud Rain 10%"));
     deck.finish().unwrap();
 }
 
@@ -563,9 +567,9 @@ fn a_day_with_a_clock_change_keeps_its_last_hour() {
     });
     let (mut deck, _shared) = controlled(demo("2026-11-01T12:00Z", forecast));
     deck.appear("today", "forecast", json!({}));
-    assert!(image(&deck, "today").contains("LONDON TODAY ↑10°C ↓-3°C"));
+    assert!(image(&deck, "today").contains("London Today ↑10°C ↓-3°C"));
     deck.appear("monday", "forecast", json!({"day":"1"}));
-    assert!(image(&deck, "monday").contains("LONDON MON ↑10°C ↓10°C"));
+    assert!(image(&deck, "monday").contains("London Mon ↑10°C ↓10°C"));
     deck.finish().unwrap();
 }
 
@@ -602,9 +606,9 @@ fn rain_today_counts_only_the_hours_left() {
     });
     let (mut deck, shared) = controlled(demo("2026-01-14T09:59Z", forecast));
     deck.appear("k", "rain", json!({"layout":"detailed"}));
-    assert!(image(&deck, "k").contains("TODAY RAIN 90% AT 09:00"));
+    assert!(image(&deck, "k").contains("Today Rain 90% at 09:00"));
     shared.set(at("2026-01-14T10:00Z"));
-    assert!(image(&deck, "k").contains("TODAY RAIN 35% AT 20:00"));
+    assert!(image(&deck, "k").contains("Today Rain 35% at 20:00"));
     deck.finish().unwrap();
 }
 
@@ -620,14 +624,14 @@ fn absent_readings_say_no_data_and_never_zero() {
     for id in ALL {
         deck.appear(id, id, json!({"layout":"detailed"}));
         let svg = image(&deck, id);
-        assert!(svg.contains("--"), "{id}");
+        assert!(svg.contains("–"), "{id}");
         assert!(svg.contains("No data"), "{id}");
         assert!(!svg.contains("NaN") && !svg.contains("0%"), "{id}");
     }
     // A city with no forecast at all says so.
     deck.appear("k", "wind", json!({"location":"city","city":"syd"}));
     let svg = image(&deck, "k");
-    assert!(svg.contains("SYDNEY ...") || svg.contains("SYDNEY OFFLINE"));
+    assert!(svg.contains("Sydney …") || svg.contains("Sydney Offline"));
     deck.finish().unwrap();
 }
 
@@ -657,10 +661,10 @@ fn a_gap_hides_one_reading_and_an_unfinished_day_is_not_forecast() {
     assert_eq!(forecast.day(at("2026-01-14T04:30Z"), 2).high, None);
     let (mut deck, _shared) = controlled(demo("2026-01-14T04:30Z", forecast));
     for (id, action, day, shown) in [
-        ("a", "current", "0", "LONDON -- Cloud"),
-        ("b", "forecast", "0", "LONDON TODAY ↑10°C ↓10°C"),
-        ("c", "forecast", "2", "LONDON TODAY ↑10°C ↓10°C"),
-        ("d", "sun", "0", "LONDON TODAY ↑-- ↓-- No data"),
+        ("a", "current", "0", "London – Cloud"),
+        ("b", "forecast", "0", "London Today ↑10°C ↓10°C"),
+        ("c", "forecast", "2", "London Today ↑10°C ↓10°C"),
+        ("d", "sun", "0", "London Today Sun ↑– ↓– No data"),
     ] {
         deck.appear(id, action, json!({"day":day}));
         assert!(image(&deck, id).contains(shown), "{shown}");
@@ -690,29 +694,29 @@ fn a_press_previews_tomorrow_or_the_other_unit_and_a_second_press_returns() {
             "a",
             "current",
             "",
-            "LONDON 12°C Rain",
-            "LONDON THU ↑11°C ↓5°C Cloud",
+            "London 12°C Rain",
+            "London Thu ↑11°C ↓5°C Cloud",
         ),
         (
             "b",
             "wind",
             "preview",
-            "LONDON NOW KM/H 18",
-            "LONDON THU ↑11°C ↓5°C Cloud",
+            "London Now Wind 18 km/h",
+            "London Thu ↑11°C ↓5°C Cloud",
         ),
         (
             "c",
             "current",
             "unit",
-            "LONDON 12°C Rain",
-            "LONDON 54°F Rain",
+            "London 12°C Rain",
+            "London 54°F Rain",
         ),
         (
             "d",
             "forecast",
             "unit",
-            "LONDON TODAY ↑13°C",
-            "LONDON TODAY ↑55°F",
+            "London Today ↑13°C",
+            "London Today ↑55°F",
         ),
     ] {
         deck.appear(id, action, json!({"press":press}));
@@ -726,9 +730,9 @@ fn a_press_previews_tomorrow_or_the_other_unit_and_a_second_press_returns() {
     }
     // Editing the key shows the edited key, not the preview left open.
     deck.press("a");
-    assert!(image(&deck, "a").contains("THU"));
+    assert!(image(&deck, "a").contains("Thu"));
     deck.change_settings("a", json!({"temperature":"f"}));
-    assert!(image(&deck, "a").contains("LONDON 54°F Rain"));
+    assert!(image(&deck, "a").contains("London 54°F Rain"));
     deck.finish().unwrap();
 }
 
@@ -738,27 +742,27 @@ fn stepping_visits_every_available_local_day_and_wraps() {
     // Thursday already in Longyearbyen, with five days of readings.
     let settings = |day| json!({"location":"city","city":"lyr","press":"cycle","day":day});
     deck.appear("k", "temperature", settings("0"));
-    assert!(image(&deck, "k").contains("LONGYEARBY. NOW TEMP -11°C"));
+    assert!(image(&deck, "k").contains("Longyearbyen Now Temperature -11°C"));
     for shown in [
-        "FRI ↑-12°C",
-        "SAT ↑-- ↓-- ",
-        "SUN ↑-14°C",
-        "MON ↑-10°C",
-        "NOW TEMP -11°C",
+        "Fri ↑-12°C",
+        "Sat ↑– ↓– ",
+        "Sun ↑-14°C",
+        "Mon ↑-10°C",
+        "Now Temperature -11°C",
     ] {
         deck.press("k");
         assert!(
-            image(&deck, "k").contains(&format!("LONGYEARBY. {shown}")),
+            image(&deck, "k").contains(&format!("Longyearbyen {shown}")),
             "{shown}"
         );
     }
     // A forecast key starts from its own day.
     deck.appear("f", "forecast", settings("3"));
-    assert!(image(&deck, "f").contains("LONGYEARBY. SUN"));
-    for shown in ["MON", "TODAY", "FRI", "SAT", "SUN"] {
+    assert!(image(&deck, "f").contains("Longyearbyen Sun"));
+    for shown in ["Mon", "Today", "Fri", "Sat", "Sun"] {
         deck.press("f");
         assert!(
-            image(&deck, "f").contains(&format!("LONGYEARBY. {shown}")),
+            image(&deck, "f").contains(&format!("Longyearbyen {shown}")),
             "{shown}"
         );
     }
@@ -769,51 +773,21 @@ fn stepping_visits_every_available_local_day_and_wraps() {
 fn an_unavailable_forecast_day_returns_to_today_without_rewriting_settings() {
     let mut deck = fixtures();
     deck.appear("cycle", "forecast", json!({"press":"cycle"}));
-    assert!(image(&deck, "cycle").contains("LONDON TODAY"));
-    for day in ["THU", "FRI", "SAT", "SUN", "MON"] {
+    assert!(image(&deck, "cycle").contains("London Today"));
+    for day in ["Thu", "Fri", "Sat", "Sun", "Mon"] {
         deck.press("cycle");
-        assert!(image(&deck, "cycle").contains(&format!("LONDON {day}")));
+        assert!(image(&deck, "cycle").contains(&format!("London {day}")));
     }
 
     deck.set_globals(json!({"city":"lyr"}));
-    assert!(image(&deck, "cycle").contains("LONGYEARBY. TODAY ↑-9°C"));
+    assert!(image(&deck, "cycle").contains("Longyearbyen Today ↑-9°C"));
     deck.press("cycle");
-    assert!(image(&deck, "cycle").contains("LONGYEARBY. FRI ↑-12°C"));
+    assert!(image(&deck, "cycle").contains("Longyearbyen Fri ↑-12°C"));
 
     deck.appear("saved", "forecast", json!({"day":"5"}));
-    assert!(image(&deck, "saved").contains("LONGYEARBY. TODAY ↑-9°C"));
+    assert!(image(&deck, "saved").contains("Longyearbyen Today ↑-9°C"));
     deck.set_globals(json!({"city":"lon"}));
-    assert!(image(&deck, "saved").contains("LONDON MON ↑7°C"));
-    deck.finish().unwrap();
-}
-
-#[test]
-fn the_forecast_form_offers_days_for_the_effective_city() {
-    let mut deck = fixtures();
-    deck.place("inherited", "forecast", json!({}));
-    let days = |deck: &mut Harness, key| {
-        deck.choices(key, "day", WAIT)
-            .unwrap()
-            .into_iter()
-            .map(|choice| choice.value)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        days(&mut deck, "inherited"),
-        ["0", "1", "2", "3", "4", "5", "6"]
-    );
-
-    deck.set_globals(json!({"city":"lyr"}));
-    assert_eq!(days(&mut deck, "inherited"), ["0", "1", "2", "3", "4"]);
-    deck.place(
-        "override",
-        "forecast",
-        json!({"location":"point","coordinates":"51.5, -0.1"}),
-    );
-    assert_eq!(
-        days(&mut deck, "override"),
-        ["0", "1", "2", "3", "4", "5", "6"]
-    );
+    assert!(image(&deck, "saved").contains("London Mon ↑7°C"));
     deck.finish().unwrap();
 }
 
@@ -821,16 +795,16 @@ fn the_forecast_form_offers_days_for_the_effective_city() {
 fn another_view_returns_some_time_after_the_last_press() {
     let mut deck = fixtures();
     deck.appear("k", "rain", json!({"press":"cycle"}));
-    assert!(image(&deck, "k").contains("TODAY RAIN 80%"));
+    assert!(image(&deck, "k").contains("Today Rain 80%"));
     deck.press("k");
-    assert!(image(&deck, "k").contains("THU RAIN 40%"));
+    assert!(image(&deck, "k").contains("Thu Rain 40%"));
     assert_eq!(next(&deck, PREVIEW.mul_f32(0.6)), None);
     // This press starts the wait again.
     deck.press("k");
     let pressed = Instant::now();
-    assert!(image(&deck, "k").contains("FRI RAIN 10%"));
+    assert!(image(&deck, "k").contains("Fri Rain 10%"));
     assert_eq!(next(&deck, PREVIEW.mul_f32(0.85)), None);
-    assert!(image(&deck, "k").contains("TODAY RAIN 80%"));
+    assert!(image(&deck, "k").contains("Today Rain 80%"));
     let waited = pressed.elapsed();
     let early = PREVIEW - Duration::from_millis(20);
     assert!(
@@ -846,9 +820,9 @@ fn another_view_returns_some_time_after_the_last_press() {
 fn a_reappeared_key_gets_its_own_full_preview() {
     let (mut deck, shared) = controlled(fixtures::demo().unwrap());
     deck.appear("k", "current", json!({}));
-    assert!(image(&deck, "k").contains("LONDON 12°C"));
+    assert!(image(&deck, "k").contains("London 12°C"));
     deck.press("k");
-    assert!(image(&deck, "k").contains("LONDON THU"));
+    assert!(image(&deck, "k").contains("London Thu"));
 
     // Stall a redraw just as output backpressure would. The input reader
     // queues the lifecycle events first, then the old timer queues its tick.
@@ -859,11 +833,11 @@ fn a_reappeared_key_gets_its_own_full_preview() {
         deck.press("k");
         assert_eq!(next(&deck, PREVIEW + Duration::from_millis(300)), None);
     });
-    assert!(image(&deck, "k").contains("LONDON 12°C"));
-    assert!(image(&deck, "k").contains("LONDON THU"));
+    assert!(image(&deck, "k").contains("London 12°C"));
+    assert!(image(&deck, "k").contains("London Thu"));
     assert_eq!(next(&deck, QUIET), None, "old tick closed the new preview");
     assert_eq!(next(&deck, PREVIEW.mul_f32(0.7)), None);
-    assert!(image(&deck, "k").contains("LONDON 12°C"));
+    assert!(image(&deck, "k").contains("London 12°C"));
     deck.finish().unwrap();
 }
 

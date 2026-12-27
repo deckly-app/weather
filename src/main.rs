@@ -30,7 +30,6 @@ use weather::{Condition, DAYS, DEFAULT_CITY, Place};
 struct Settings {
     location: String,
     coordinates: String,
-    search: String,
     city: String,
     temperature: String,
     wind: String,
@@ -92,7 +91,7 @@ const SPECS: [Spec; 7] = [
         name: "Current Weather",
         tooltip: "Condition and temperature now, for any city",
         icon: "assets/plugin.svg",
-        about: "Forecast condition and temperature for the hour running now in the city.",
+        about: "The weather in the hour running now.",
     },
     Spec {
         kind: Kind::Forecast,
@@ -100,7 +99,7 @@ const SPECS: [Spec; 7] = [
         name: "Forecast",
         tooltip: "Highest and lowest temperature of a local day",
         icon: "assets/forecast.svg",
-        about: "↑ highest and ↓ lowest temperature of the city's local day. Detailed adds the highest hourly chance of rain or snow across the whole local day.",
+        about: "The highest and the lowest temperature of a day in the city. Detailed adds the chance of rain or snow.",
     },
     Spec {
         kind: Kind::Temperature,
@@ -108,7 +107,7 @@ const SPECS: [Spec; 7] = [
         name: "Temperature",
         tooltip: "Temperature now, for any city",
         icon: "assets/thermometer.svg",
-        about: "The temperature for the hour running now. Detailed adds today's ↑ highest and ↓ lowest.",
+        about: "The temperature in the hour running now. Detailed adds today's highest and lowest.",
     },
     Spec {
         kind: Kind::Rain,
@@ -116,7 +115,7 @@ const SPECS: [Spec; 7] = [
         name: "Rain Probability",
         tooltip: "Chance of rain or snow today or this hour",
         icon: "assets/umbrella.svg",
-        about: "The highest hourly chance of rain or snow in the period. TODAY counts only the hours left until midnight in the city.",
+        about: "The highest hourly chance of rain or snow. Detailed adds when.",
     },
     Spec {
         kind: Kind::Wind,
@@ -124,7 +123,7 @@ const SPECS: [Spec; 7] = [
         name: "Wind",
         tooltip: "Wind speed and direction now",
         icon: "assets/wind.svg",
-        about: "The wind speed for the hour running now; for another day, its highest hourly speed. Detailed adds where the wind blows from.",
+        about: "The wind in the hour running now. Detailed adds where it blows from.",
     },
     Spec {
         kind: Kind::Humidity,
@@ -132,7 +131,7 @@ const SPECS: [Spec; 7] = [
         name: "Humidity",
         tooltip: "Relative humidity now",
         icon: "assets/humidity.svg",
-        about: "Relative humidity for the hour running now; for another day, the average. Detailed adds the day's ↑ highest and ↓ lowest.",
+        about: "Relative humidity in the hour running now. Detailed adds today's highest and lowest.",
     },
     Spec {
         kind: Kind::Sun,
@@ -140,56 +139,51 @@ const SPECS: [Spec; 7] = [
         name: "Sunrise & Sunset",
         tooltip: "Today's sunrise and sunset in a city",
         icon: "assets/horizon.svg",
-        about: "↑ sunrise and ↓ sunset on the city's own clock and date. Detailed adds the time between them.",
+        about: "↑ sunrise and ↓ sunset on the city's own clock. Detailed adds the length of the day.",
     },
 ];
 
 /// The form has no links, so the addresses are written out.
 fn credit_form(form: &mut Form) {
-    form.section("Credits");
+    form.section("Credits").collapsed();
     form.note("Weather data by Open-Meteo.com: https://open-meteo.com/ • Licence CC BY 4.0: https://creativecommons.org/licenses/by/4.0/");
     form.note("Place names and coordinates by GeoNames, through Open-Meteo: https://www.geonames.org/ • CC BY 4.0, as above");
-    form.note("Changed here: values are rounded and converted, hours are grouped into the city's days, conditions are simplified to four icons, place names are shortened.");
+    form.note("Changed here: values are rounded and converted, hours are grouped into the city's days, conditions are simplified to four icons.");
 }
 
-fn access_form(form: &mut Form) {
-    form.section("Open-Meteo");
-    form.choice("access", "Access")
-        .option("free", "Free, for non-commercial use")
-        .option("customer", "My own subscription")
-        .default("free")
-        .help("Free access has shared limits and no key. A key that fails is shown on the keys; the plugin never goes back to free access by itself.");
-    form.secret("api_key", "API key")
-        .visible_when("access", "customer")
-        .help("From your Open-Meteo subscription. Sent only to Open-Meteo's customer servers.");
+/// What few people change. The city is above; this can replace it.
+fn advanced_form(form: &mut Form) {
+    form.section("Advanced").collapsed();
+    form.choice("location", "Place")
+        .option("city", "City")
+        .option("point", "Coordinates")
+        .default("city");
+    coordinates_form(form);
     form.number("refresh", "Refresh every (minutes)")
         .range(REFRESH)
-        .default(DEFAULT_REFRESH)
-        .help("For each place on a visible key, however many keys show it.");
+        .default(DEFAULT_REFRESH);
+    form.choice("access", "Open-Meteo access")
+        .option("free", "Free, for non-commercial use")
+        .option("customer", "My own subscription")
+        .default("free");
+    form.secret("api_key", "API key")
+        .visible_when("access", "customer")
+        .help("From your Open-Meteo subscription. Sent only to Open-Meteo.");
     form.note("Open-Meteo receives the names you search for, the coordinates of the places on visible keys, rounded to about a kilometre, and your IP address.");
 }
 
-fn location_form(form: &mut Form, local: bool) {
-    let mut location = form.choice("location", "Location");
-    if local {
-        location = location.option("inherit", "Weather default");
-    }
-    location
-        .option("city", "City")
-        .option("point", "Coordinates")
-        .default(if local { "inherit" } else { "city" });
+fn coordinates_form(form: &mut Form) {
     form.text("coordinates", "Latitude, longitude")
         .visible_when("location", "point")
         .length(1..=64)
-        .placeholder("51.5, -0.1")
-        .help("Decimal degrees, ±90 and ±180, rounded to about a kilometre.");
-    form.text("search", "Find a city")
+        .placeholder("51.5, -0.1");
+}
+
+fn city_form(form: &mut Form) {
+    form.search("city", "City")
         .visible_when("location", "city")
-        .length(0..=80)
-        .help("Type a name, or a name and its region or country: London, Ontario. Refresh the list, then select a result.");
-    form.choice("city", "City")
-        .dynamic()
-        .visible_when("location", "city")
+        .length(2..=80)
+        .placeholder("Type a city")
         .default(DEFAULT_CITY);
 }
 
@@ -204,7 +198,7 @@ fn unit_form(
 ) {
     let mut choice = form.choice(key, label);
     if local {
-        choice = choice.option("inherit", "Weather default");
+        choice = choice.option("inherit", "As in the plugin's settings");
     }
     if let Some((field, value)) = when {
         choice = choice.visible_when(field, value);
@@ -223,21 +217,25 @@ const CLOCK: (&str, &str) = ("clock", "Clock");
 const CLOCKS: [(&str, &str); 2] = [("24", "24-hour"), ("12", "12-hour")];
 
 fn default_form(form: &mut Form) {
-    location_form(form, false);
+    city_form(form);
     unit_form(form, TEMPERATURE, TEMPERATURES, false, None);
     unit_form(form, WIND, WINDS, false, None);
     unit_form(form, CLOCK, CLOCKS, false, None);
-    access_form(form);
+    advanced_form(form);
     credit_form(form);
 }
 
 fn key_form(form: &mut Form, spec: &Spec) {
     form.note(spec.about);
+    form.choice("location", "Place")
+        .option("inherit", "As in the plugin's settings")
+        .option("city", "Another city")
+        .option("point", "Coordinates")
+        .default("inherit");
+    city_form(form);
+    coordinates_form(form);
     if spec.kind == Kind::Forecast {
-        form.choice("day", "Local day")
-            .dynamic()
-            .default("0")
-            .help("Refresh the list after changing location. An unavailable day shows Today.");
+        form.choice("day", "Day").dynamic().default("0");
     }
     if spec.kind == Kind::Rain {
         form.choice("period", "Period")
@@ -270,10 +268,8 @@ fn key_form(form: &mut Form, spec: &Spec) {
         };
         press = press.option(value, label);
     }
-    press.default(presses[0]).help(
-        "Other views return after ten seconds. Refresh asks for new data at most once a minute.",
-    );
-    location_form(form, true);
+    press.default(presses[0]);
+    form.section("Units").collapsed();
     let detailed = Some(("layout", "detailed"));
     let when = match spec.kind {
         Kind::Current | Kind::Forecast | Kind::Temperature => None,
@@ -316,39 +312,29 @@ fn forms() -> Result<Forms, String> {
     forms.clone().ok_or("The plugin is still starting.".into())
 }
 
-fn choices(field: &str, s: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
+/// The saved city, for when a form opens; it takes no request.
+fn choices(field: &str, s: &Settings) -> Result<Vec<Choice>, String> {
+    if field != "city" {
+        return Err("Unknown field".into());
+    }
+    let place = Place::from_value(&s.city).ok_or("Type a city.")?;
+    // The value as saved, so that the form finds it.
+    let value = Some(&s.city).filter(|city| !city.is_empty());
+    let value = value.unwrap_or(&place.value()).clone();
+    Ok(vec![Choice::new(value, place.name)])
+}
+
+fn search(field: &str, query: &str, globals: &Globals) -> Result<Vec<Choice>, String> {
     if field != "city" {
         return Err("Unknown field".into());
     }
     if !globals.is_loaded() {
         return Err("The plugin is still starting. Try again.".into());
     }
+    let access = globals.get::<Account>().access();
+    let found = forms()?.finder.find(query, &access)?;
     let choice = |place: &Place| Choice::new(place.value(), &place.name);
-    let selected = Place::from_value(&s.city).map(|place| {
-        // The value as saved, so that the form finds it.
-        let value = Some(&s.city).filter(|city| !city.is_empty());
-        Choice::new(value.unwrap_or(&place.value()), &place.name)
-    });
-    let query = s.search.trim();
-    // One letter finds nothing at Open-Meteo.
-    let found = if query.chars().nth(1).is_none() {
-        Place::from_value(DEFAULT_CITY).into_iter().collect()
-    } else {
-        let access = globals.get::<Account>().access();
-        forms()?.finder.find(query, &access)?
-    };
-    if found.is_empty() {
-        return Err(
-            "No city matches. Check the spelling, or put a region or country after a comma.".into(),
-        );
-    }
-    let mut choices: Vec<Choice> = found.iter().map(choice).collect();
-    if let Some(selected) = selected
-        && !choices.iter().any(|choice| choice.value == selected.value)
-    {
-        choices.push(selected);
-    }
-    Ok(choices)
+    Ok(found.iter().map(choice).collect())
 }
 
 fn day_choices(local: &Settings, globals: &Globals) -> Result<Vec<Choice>, String> {
@@ -479,7 +465,7 @@ impl<const K: usize> Weather<K> {
         let local = key.settings();
         let Effective { place, units } = effective(&local, &key.globals().get());
         let (face, condition) = match place {
-            _ if waits_for_defaults(key) => (message("...", "Loading"), None),
+            _ if waits_for_defaults(key) => (message("…", "Loading"), None),
             Some(place) => key.shared::<Live>().read(|live| {
                 let kind = SPECS[K].kind;
                 let days = live.days(place.location);
@@ -495,7 +481,9 @@ impl<const K: usize> Weather<K> {
                     View::Day(ahead) => request.ahead = ahead,
                     View::OtherUnit => request.units.fahrenheit = !units.fahrenheit,
                 }
-                faces::face(&place, live, request)
+                let (mut face, condition) = faces::face(&place, live, request);
+                face.own_place = !matches!(local.location.as_str(), "" | "inherit");
+                (face, condition)
             }),
             None => (no_location(), None),
         };
@@ -563,7 +551,7 @@ fn message(value: &str, meaning: &'static str) -> Face {
 
 fn no_location() -> Face {
     Face {
-        value: "NO LOC".into(),
+        value: "No city".into(),
         meaning: "Check location",
         icon: include_str!("../assets/location.svg"),
         error: true,
@@ -665,8 +653,17 @@ impl<const K: usize> Action for Weather<K> {
         if field == "day" && SPECS[K].kind == Kind::Forecast {
             day_choices(s, globals)
         } else {
-            choices(field, s, globals)
+            choices(field, s)
         }
+    }
+
+    fn search(
+        field: &str,
+        query: &str,
+        _: &Settings,
+        globals: &Globals,
+    ) -> Result<Vec<Choice>, String> {
+        search(field, query, globals)
     }
 
     /// The SDK asks after every event and every change of the readings. The
@@ -715,7 +712,8 @@ fn plugin(setup: Setup, started: impl FnOnce(&Running, Forms) + Send + 'static) 
         .action::<Weather<6>>()
         .icon("assets/plugin.svg")
         .form(default_form)
-        .on_choices(|field, g| choices(field, &g.get::<Settings>(), g))
+        .on_choices(|field, g| choices(field, &g.get()))
+        .on_search(search)
         .on_global_settings(move |globals| {
             let settings = globals.get::<Account>();
             let _ = account.send(Event::Account {

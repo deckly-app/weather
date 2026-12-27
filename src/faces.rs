@@ -34,7 +34,7 @@ pub struct Request {
     pub units: Units,
 }
 
-const MISSING: &str = "--";
+const MISSING: &str = "–";
 
 fn whole(value: f64) -> String {
     // Adding zero turns a rounded "-0" into "0".
@@ -61,19 +61,19 @@ impl Units {
     }
 
     fn speed_unit(self) -> &'static str {
-        if self.mph { "MPH" } else { "KM/H" }
+        if self.mph { "mph" } else { "km/h" }
     }
 
     fn clock(self, forecast: &Forecast, time: Timestamp) -> String {
         let format = if self.twelve_hour {
-            "%-I:%M%p"
+            "%-I:%M %p"
         } else {
             "%H:%M"
         };
         forecast.local(time).strftime(format).to_string()
     }
 
-    /// A clock time that fits beside a word: `2PM` rather than `2:00PM`.
+    /// A clock time that fits beside a word: `2 PM` rather than `2:00 PM`.
     fn hour(self, forecast: &Forecast, time: Timestamp) -> String {
         let clock = self.clock(forecast, time);
         if self.twelve_hour {
@@ -115,18 +115,18 @@ fn compass(degrees: f64) -> &'static str {
 }
 
 fn from(degrees: Option<f64>) -> String {
-    degrees.map_or(String::new(), |d| format!("FROM {}", compass(d)))
+    degrees.map_or(String::new(), |d| format!("from {}", compass(d)))
 }
 
 /// Why there is nothing to show for a place, in words that fit a key.
 fn no_reading(place: &Place, trouble: Option<Trouble>) -> Face {
     let (value, meaning) = match trouble {
-        None => ("...", "Loading"),
-        Some(Trouble::Offline) => ("OFFLINE", "No connection to Open-Meteo"),
-        Some(Trouble::Limited) => ("LIMIT", "Open-Meteo request limit reached"),
-        Some(Trouble::Key) => ("API KEY", "Check the Open-Meteo API key"),
-        Some(Trouble::MissingKey) => ("API KEY", "Enter the Open-Meteo API key"),
-        Some(Trouble::Service) => ("NO DATA", "Open-Meteo gave no usable answer"),
+        None => ("…", "Loading"),
+        Some(Trouble::Offline) => ("Offline", "No connection to Open-Meteo"),
+        Some(Trouble::Limited) => ("Limit", "Open-Meteo request limit reached"),
+        Some(Trouble::Key) => ("API key", "Check the Open-Meteo API key"),
+        Some(Trouble::MissingKey) => ("API key", "Enter the Open-Meteo API key"),
+        Some(Trouble::Service) => ("No data", "Open-Meteo gave no usable answer"),
     };
     Face {
         label: place.label(),
@@ -158,14 +158,14 @@ pub fn face(place: &Place, live: &Live, request: Request) -> (Face, Option<Condi
         day.condition
     };
     let date = match ahead {
-        0 => "TODAY".into(),
-        _ => day.date.strftime("%a").to_string().to_uppercase(),
+        0 => "Today".into(),
+        _ => day.date.strftime("%a").to_string(),
     };
     let mut face = Face {
         label: place.label(),
         age: live.age(reading),
-        credit: true,
-        period: if now { "NOW".into() } else { date.clone() },
+        period: if now { "Now".into() } else { date.clone() },
+        dated: !now,
         ..Default::default()
     };
     match kind {
@@ -176,37 +176,38 @@ pub fn face(place: &Place, live: &Live, request: Request) -> (Face, Option<Condi
             face.detail = format!("{wind} {}", units.speed_unit());
         }
         Kind::Temperature if now => {
-            face.kind = "TEMP";
+            face.kind = "Temperature";
             face.icon = include_str!("../assets/thermometer.svg");
             face.value = units.temperature(hour.and_then(|h| h.celsius));
             let (high, low) = (units.degrees(day.high), units.degrees(day.low));
-            face.detail = format!("↑{high} ↓{low}");
+            face.detail = format!("↑{high}° ↓{low}°");
         }
         Kind::Current | Kind::Forecast | Kind::Temperature => {
             face.value = format!("↑{}", units.temperature(day.high));
             face.second = format!("↓{}", units.temperature(day.low));
-            face.detail = format!("RAIN {}", percent(day.rain));
+            face.detail = format!("Rain {}", percent(day.rain));
         }
         Kind::Rain => {
-            face.kind = "RAIN";
+            face.kind = "Rain";
             face.icon = include_str!("../assets/umbrella.svg");
             if now && request.this_hour {
-                face.period = "1 HR".into();
+                face.period = "This hour".into();
+                face.dated = true;
                 face.value = percent(hour.and_then(|h| h.rain));
                 if let Some(hour) = hour {
                     let end = hour.at + jiff::SignedDuration::from_hours(1);
-                    face.detail = format!("TO {}", units.hour(forecast, end));
+                    face.detail = format!("to {}", units.hour(forecast, end));
                 }
             } else {
                 face.period = date;
                 face.value = percent(day.remaining_rain.map(|(chance, _)| chance));
                 if let Some((_, at)) = day.remaining_rain {
-                    face.detail = format!("AT {}", units.hour(forecast, at));
+                    face.detail = format!("at {}", units.hour(forecast, at));
                 }
             }
         }
         Kind::Wind => {
-            face.kind = units.speed_unit();
+            face.kind = "Wind";
             face.icon = include_str!("../assets/wind.svg");
             let (speed, direction) = if now {
                 (
@@ -218,11 +219,12 @@ pub fn face(place: &Place, live: &Live, request: Request) -> (Face, Option<Condi
             };
             face.value = units.speed(speed);
             if speed.is_some() {
+                face.unit = units.speed_unit();
                 face.detail = from(direction);
             }
         }
         Kind::Humidity => {
-            face.kind = "HUMID";
+            face.kind = "Humidity";
             face.icon = include_str!("../assets/humidity.svg");
             face.value = if now {
                 percent(hour.and_then(|h| h.humidity))
@@ -231,23 +233,25 @@ pub fn face(place: &Place, live: &Live, request: Request) -> (Face, Option<Condi
                 mean.unwrap_or(MISSING.into())
             };
             if let Some((_, high, low)) = day.humidity {
-                face.detail = format!("↑{high} ↓{low}");
+                face.detail = format!("↑{high}% ↓{low}%");
             }
         }
         Kind::Sun => {
+            face.kind = "Sun";
+            face.stacked = true;
             face.period = date;
             face.icon = include_str!("../assets/horizon.svg");
             let (value, second) = match day.sun {
                 Some(Daylight::Times { rise, set }) => {
                     let minutes = set.duration_since(rise).as_mins();
                     if minutes > 0 {
-                        face.detail = format!("{}H {}M", minutes / 60, minutes % 60);
+                        face.detail = format!("{} h {} min", minutes / 60, minutes % 60);
                     }
                     let clock = |time| units.clock(forecast, time);
                     (format!("↑{}", clock(rise)), format!("↓{}", clock(set)))
                 }
-                Some(Daylight::PolarNight) => ("POLAR".into(), "NIGHT".into()),
-                Some(Daylight::PolarDay) => ("POLAR".into(), "DAY".into()),
+                Some(Daylight::PolarNight) => ("Polar".into(), "night".into()),
+                Some(Daylight::PolarDay) => ("Polar".into(), "day".into()),
                 _ => (format!("↑{MISSING}"), format!("↓{MISSING}")),
             };
             (face.value, face.second) = (value, second);
