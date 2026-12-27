@@ -3,7 +3,7 @@
   "description": "Seven actions: Current Weather, Forecast, Temperature, Rain Probability, Wind, Humidity, and Sunrise & Sunset. Choose a city or coordinates, the units and one of three layouts for all keys or for each one.\n\nNo account is needed. The last forecast stays on the keys while you are offline, with its age.\n\nValues are forecasts by weather models, not measurements. Free access to Open-Meteo is for non-commercial use and has limits; you can enter the key of your own subscription.\n\nTested with simulated keys. Not yet tried on a device.\n\nWeather data by Open-Meteo.com and place names by GeoNames, both under CC BY 4.0. Neither made or endorsed this plugin.",
   "categories": ["utilities"],
   "tags": ["weather", "forecast", "temperature", "rain", "wind", "humidity", "sunrise", "sunset"],
-  "deckly": { "min": "0.0.6" },
+  "deckly": { "min": "0.0.7" },
   "packages": [{
     "targets": [
       { "target": "x86_64-unknown-linux-gnu", "sessions": ["x11", "wayland"] },
@@ -11,7 +11,7 @@
       { "target": "aarch64-apple-darwin" }
     ]
   }],
-  "changelog": "Type a city and pick it from the results, with no refresh button. Simpler settings, new icons and larger numbers on the keys, and your wallpaper stays visible behind them.",
+  "changelog": "The city search is back: type a city in the settings and pick it from the results. Advanced settings, units and credits start closed.",
   "access": [
     { "what": "Network: api.open-meteo.com, geocoding-api.open-meteo.com", "why": "Loads the forecasts for the places on your keys and finds cities by name." },
     { "what": "Network: customer-api.open-meteo.com, customer-geocoding-api.open-meteo.com", "why": "The same, only when you enter the key of your own Open-Meteo subscription." },
