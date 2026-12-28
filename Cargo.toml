@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 ab_glyph = "0.2"
-deckly-sdk = "0.0.3"
+deckly-sdk = "0.0.4"
 dirs = "7"
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }
