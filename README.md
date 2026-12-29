@@ -4,7 +4,7 @@ Temperature, forecast, rain, wind, humidity, sunrise and sunset on your keys, fo
 
 ![A deck with the plugin's keys](marketplace/media/keys.png)
 
-[![Install in Deckly](https://deckly-app.github.io/marketplace/buttons/install-in-deckly.svg)](https://deckly-app.github.io/marketplace/plugins/com.deckly.weather/)
+[![Install in Deckly](https://deckly-app.github.io/marketplace/buttons/install-in-deckly.svg)](https://deckly-app.github.io/marketplace/install/com.deckly.weather/)
 
 ## Use it
 
